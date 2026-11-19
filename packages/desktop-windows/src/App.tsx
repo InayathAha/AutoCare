@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
 import {
+  authApi,
   customersApi,
   vehiclesApi,
   employeesApi,
@@ -7,7 +8,13 @@ import {
   tasksApi,
   invoicesApi,
   ApiErrorResponse,
-} from "./api"
+  canManage as hasManagerAccess,
+  roleLabel,
+  waitForBackend,
+  restoreSession as fetchCurrentUser,
+  signIn,
+  isUnauthenticated,
+} from "@autocare/core-logic"
 import type {
   ICustomer,
   IVehicle,
@@ -19,7 +26,8 @@ import type {
   VehicleType,
   EmployeeType,
   TaskStatus,
-} from "./types"
+  IAuthUser,
+} from "@autocare/core-logic"
 
 type Page =
   | "design"
@@ -64,6 +72,7 @@ type IconName =
   | "arrow"
   | "x"
   | "refresh"
+  | "moon"
 
 const iconPaths: Record<IconName, ReactNode> = {
   grid: (
@@ -205,6 +214,7 @@ const iconPaths: Record<IconName, ReactNode> = {
     </>
   ),
   x: <path d="m6 6 12 12M18 6 6 18" />,
+  moon: <path d="M20.7 14.3A8.5 8.5 0 0 1 9.7 3.3 8.5 8.5 0 1 0 20.7 14.3z" />,
   refresh: (
     <>
       <path d="M21.5 2v6h-6M2.5 22v-6h6" />
@@ -239,6 +249,14 @@ function Icon({
     </svg>
   )
 }
+
+// Access level: administrators (MANAGER) see everything; other staff (e.g. MECHANIC)
+// get a reduced, workshop-only view. The backend enforces the same rules.
+const CanManageContext = createContext(false)
+const useCanManage = () => useContext(CanManageContext)
+
+/** Pages that only administrators can open (staff, billing). */
+const adminOnlyPages = new Set<Page>(["employees", "invoices", "invoice", "receipt"])
 
 const nav: { id: Page; label: string; icon: IconName; number?: string }[] = [
   { id: "design", label: "Design System", icon: "grid", number: "00" },
@@ -288,6 +306,7 @@ function Button({
   disabled,
   title,
   type = "button",
+  style,
 }: {
   children: ReactNode
   icon?: IconName
@@ -296,6 +315,7 @@ function Button({
   disabled?: boolean
   title?: string
   type?: "button" | "submit" | "reset"
+  style?: React.CSSProperties
 }) {
   return (
     <button
@@ -304,6 +324,7 @@ function Button({
       onClick={onClick}
       disabled={disabled}
       title={title}
+      style={style}
     >
       {icon && <Icon name={icon} size={17} />}
       <span>{children}</span>
@@ -397,8 +418,13 @@ function Field({
   defaultValue,
   type = "text",
   step,
+  min,
   onChange,
   name,
+  required,
+  minLength,
+  maxLength,
+  autoComplete,
 }: {
   label: string
   placeholder?: string
@@ -408,8 +434,13 @@ function Field({
   defaultValue?: string | number
   type?: string
   step?: string
+  min?: string
   onChange?: (e: React.ChangeEvent<HTMLInputElement>) => void
   name?: string
+  required?: boolean
+  minLength?: number
+  maxLength?: number
+  autoComplete?: string
 }) {
   return (
     <label className={`field ${error ? "has-error" : ""}`}>
@@ -418,11 +449,16 @@ function Field({
         name={name}
         type={type}
         step={step}
+        min={min}
         placeholder={placeholder}
         disabled={disabled}
         value={value}
         defaultValue={defaultValue}
         onChange={onChange}
+        required={required}
+        minLength={minLength}
+        maxLength={maxLength}
+        autoComplete={autoComplete}
       />
       {error && <small>{error}</small>}
     </label>
@@ -525,15 +561,303 @@ function ErrorBanner({
   )
 }
 
+/** Light/dark switch; the choice is remembered in localStorage. */
+function ThemeToggle({
+  dark,
+  onToggle,
+  className = "",
+}: {
+  dark: boolean
+  onToggle: () => void
+  className?: string
+}) {
+  return (
+    <button
+      type="button"
+      className={`theme-toggle ${dark ? "active" : ""} ${className}`}
+      onClick={onToggle}
+      aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+      title={dark ? "Switch to light mode" : "Switch to dark mode"}
+    >
+      <Icon name="moon" size={17} filled={dark} />
+      <span>{dark ? "Dark" : "Light"}</span>
+    </button>
+  )
+}
+
+function PhotoCredit() {
+  return (
+    <a
+      className="photo-credit"
+      href="https://unsplash.com/@bradleycdunn"
+      target="_blank"
+      rel="noreferrer"
+    >
+      Photo by Bradley Dunn · Unsplash
+    </a>
+  )
+}
+
+function LoginScreen({
+  onLogin,
+  error,
+  loading,
+}: {
+  onLogin: (email: string, password: string) => Promise<void>
+  error: string
+  loading: boolean
+}) {
+  const [mode, setMode] = useState<"sign-in" | "register">("sign-in")
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
+  const [notice, setNotice] = useState("")
+  // Fresh installation: no administrator exists yet, so the owner creates the first one.
+  const [setupRequired, setSetupRequired] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    authApi
+      .setupStatus()
+      .then((status) => {
+        if (active) setSetupRequired(status.setupRequired)
+      })
+      .catch(() => {
+        // Backend unreachable: the sign-in form already shows the connection error.
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setNotice("")
+    await onLogin(email, password)
+  }
+
+  const handleCreated = (createdEmail: string) => {
+    setEmail(createdEmail)
+    setPassword("")
+    setNotice(`Administrator account created for ${createdEmail}. You can sign in now.`)
+    setSetupRequired(false)
+    setMode("sign-in")
+  }
+
+  if (setupRequired) {
+    return <RegisterAdminForm firstRun onCreated={handleCreated} />
+  }
+
+  if (mode === "register") {
+    return <RegisterAdminForm onCancel={() => setMode("sign-in")} onCreated={handleCreated} />
+  }
+
+  return (
+    <div className="login-screen">
+      <form className="login-card" onSubmit={submit}>
+        <span className="brandmark">
+          <Icon name="wrench" size={18} />
+        </span>
+        <p className="eyebrow">AutoCare · Service Studio</p>
+        <h1>Welcome back</h1>
+        <p className="login-copy">Sign in with your staff account to continue.</p>
+        {notice && !error && <div className="login-notice" role="status">{notice}</div>}
+        {error && <div className="login-error" role="alert">{error}</div>}
+        <label className="field">
+          <span>Email</span>
+          <input
+            type="email"
+            autoComplete="username"
+            required
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span>Password</span>
+          <input
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </label>
+        <button className="button primary login-submit" disabled={loading}>
+          {loading ? "Signing in..." : "Sign in"}
+        </button>
+        <button
+          type="button"
+          className="button ghost login-switch"
+          onClick={() => setMode("register")}
+        >
+          Create administrator account
+        </button>
+      </form>
+    </div>
+  )
+}
+
+function RegisterAdminForm({
+  firstRun = false,
+  onCancel,
+  onCreated,
+}: {
+  /** Fresh installation: create the first administrator, no approval needed. */
+  firstRun?: boolean
+  onCancel?: () => void
+  onCreated: (email: string) => void
+}) {
+  const [form, setForm] = useState({
+    name: "",
+    phone: "",
+    email: "",
+    password: "",
+    confirmPassword: "",
+    baseSalary: "",
+    monthlyBonus: "",
+    approverEmail: "",
+    approverPassword: "",
+  })
+  const [error, setError] = useState("")
+  const [saving, setSaving] = useState(false)
+
+  const update =
+    (key: keyof typeof form) => (event: React.ChangeEvent<HTMLInputElement>) =>
+      setForm((current) => ({ ...current, [key]: event.target.value }))
+
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError("")
+    if (form.password.length < 12) {
+      setError("Password must be at least 12 characters.")
+      return
+    }
+    if (form.password !== form.confirmPassword) {
+      setError("Passwords do not match.")
+      return
+    }
+    setSaving(true)
+    try {
+      await authApi.csrf()
+      const account = {
+        name: form.name.trim(),
+        phone: form.phone.trim(),
+        email: form.email.trim(),
+        password: form.password,
+        baseSalary: Number(form.baseSalary || 0),
+        monthlyBonus: Number(form.monthlyBonus || 0),
+      }
+      const created = firstRun
+        ? await authApi.setupFirstAdmin(account)
+        : await authApi.registerAdmin({
+            ...account,
+            approverEmail: form.approverEmail.trim(),
+            approverPassword: form.approverPassword,
+          })
+      onCreated(created.email)
+    } catch (err) {
+      if (err instanceof ApiErrorResponse) {
+        const fieldMessages = err.error.fieldErrors?.map((f) => f.message).join(" ")
+        setError(fieldMessages || err.error.message)
+      } else {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="login-screen">
+      <form className="login-card register-card" onSubmit={submit}>
+        <span className="brandmark">
+          <Icon name="lock" size={18} />
+        </span>
+        <p className="eyebrow">AutoCare · Service Studio</p>
+        <h1>{firstRun ? "Welcome to AutoCare" : "New administrator"}</h1>
+        <p className="login-copy">
+          {firstRun
+            ? "This is a new installation. Create the owner's administrator account to get started."
+            : "Creates a manager account. An existing administrator must approve it with their own sign-in details."}
+        </p>
+        {error && <div className="login-error" role="alert">{error}</div>}
+        <label className="field">
+          <span>Full name</span>
+          <input required maxLength={100} autoComplete="name" value={form.name} onChange={update("name")} />
+        </label>
+        <div className="login-row">
+          <label className="field">
+            <span>Phone</span>
+            <input required maxLength={20} autoComplete="tel" value={form.phone} onChange={update("phone")} />
+          </label>
+          <label className="field">
+            <span>Email</span>
+            <input type="email" required maxLength={100} autoComplete="off" value={form.email} onChange={update("email")} />
+          </label>
+        </div>
+        <div className="login-row">
+          <label className="field">
+            <span>Password</span>
+            <input type="password" required minLength={12} maxLength={72} autoComplete="new-password" value={form.password} onChange={update("password")} />
+          </label>
+          <label className="field">
+            <span>Confirm password</span>
+            <input type="password" required autoComplete="new-password" value={form.confirmPassword} onChange={update("confirmPassword")} />
+          </label>
+        </div>
+        <div className="login-row">
+          <label className="field">
+            <span>Base salary</span>
+            <input type="number" min="0" step="0.01" required value={form.baseSalary} onChange={update("baseSalary")} />
+          </label>
+          <label className="field">
+            <span>Monthly bonus</span>
+            <input type="number" min="0" step="0.01" value={form.monthlyBonus} onChange={update("monthlyBonus")} />
+          </label>
+        </div>
+        {!firstRun && (
+          <fieldset className="login-approval">
+            <legend>Approved by an existing administrator</legend>
+            <label className="field">
+              <span>Administrator email</span>
+              <input type="email" required autoComplete="off" value={form.approverEmail} onChange={update("approverEmail")} />
+            </label>
+            <label className="field">
+              <span>Administrator password</span>
+              <input type="password" required autoComplete="off" value={form.approverPassword} onChange={update("approverPassword")} />
+            </label>
+          </fieldset>
+        )}
+        <button className="button primary login-submit" disabled={saving}>
+          {saving ? "Creating..." : "Create administrator"}
+        </button>
+        {onCancel && (
+          <button type="button" className="button ghost login-switch" onClick={onCancel} disabled={saving}>
+            Back to sign in
+          </button>
+        )}
+      </form>
+    </div>
+  )
+}
+
 function Sidebar({
   page,
   setPage,
   taskCount = 0,
+  currentUser,
+  onLogout,
+  onChangePassword,
 }: {
   page: Page
   setPage: (p: Page) => void
   taskCount?: number
+  currentUser: IAuthUser
+  onLogout: () => void
+  onChangePassword: () => void
 }) {
+  const canManage = hasManagerAccess(currentUser)
+  const visible = (item: { id: Page }) => canManage || !adminOnlyPages.has(item.id)
   return (
     <aside className="sidebar">
       <button className="brand" onClick={() => setPage("dashboard")}>
@@ -546,7 +870,7 @@ function Sidebar({
         </span>
       </button>
       <nav>
-        {nav.slice(1, 10).map((item) => (
+        {nav.slice(1, 10).filter(visible).map((item) => (
           <button
             key={item.id}
             className={page === item.id ? "active" : ""}
@@ -563,6 +887,7 @@ function Sidebar({
         {nav
           .slice(0, 1)
           .concat(nav.slice(10))
+          .filter(visible)
           .map((item) => (
             <button
               key={item.id}
@@ -575,12 +900,21 @@ function Sidebar({
             </button>
           ))}
         <div className="profile">
-          <span className="avatar sm">AM</span>
-          <span>
-            <strong>Alex Morgan</strong>
-            <small>Shop Manager</small>
+          <span className="avatar sm">
+            {currentUser.name.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase()}
           </span>
-          <Icon name="more" size={18} />
+          <span>
+            <strong>{currentUser.name}</strong>
+            <small>{roleLabel(currentUser)}</small>
+          </span>
+          <span className="profile-actions">
+            <button type="button" className="logout-button" onClick={onChangePassword} title="Change password">
+              Password
+            </button>
+            <button type="button" className="logout-button" onClick={onLogout} title="Sign out">
+              Sign out
+            </button>
+          </span>
         </div>
       </div>
     </aside>
@@ -590,9 +924,13 @@ function Sidebar({
 function Topbar({
   title,
   onRefresh,
+  dark,
+  onToggleDark,
 }: {
   title: string
   onRefresh?: () => void
+  dark: boolean
+  onToggleDark: () => void
 }) {
   return (
     <div className="topbar">
@@ -602,6 +940,7 @@ function Topbar({
         <strong>{title}</strong>
       </div>
       <div className="top-actions">
+        <ThemeToggle dark={dark} onToggle={onToggleDark} />
         {onRefresh && (
           <button
             className="icon-button"
@@ -781,6 +1120,7 @@ function Dashboard({
     0,
   )
 
+  const canManage = useCanManage()
   const stats = [
     {
       label: "Open tasks",
@@ -810,7 +1150,7 @@ function Dashboard({
       icon: "invoice" as IconName,
       tone: "gray",
     },
-  ]
+  ].filter((stat) => canManage || stat.label !== "Unpaid invoices")
 
   return (
     <>
@@ -818,9 +1158,11 @@ function Dashboard({
         title="Good morning, Alex"
         eyebrow={`Today · AutoCare Garage Console`}
       >
-        <Button icon="plus" onClick={() => openSheet("customer")}>
-          New Customer
-        </Button>
+        {canManage && (
+          <Button icon="plus" onClick={() => openSheet("customer")}>
+            New Customer
+          </Button>
+        )}
       </PageHeader>
       <div className="stat-grid">
         {stats.map(({ label, value, note, icon, tone }) => (
@@ -873,7 +1215,7 @@ function Dashboard({
             ))}
           </div>
         </Card>
-        <Card>
+        {canManage && <Card>
           <div className="card-head">
             <div>
               <h2>Quick actions</h2>
@@ -912,7 +1254,7 @@ function Dashboard({
               <Icon name="chevron" />
             </button>
           </div>
-        </Card>
+        </Card>}
         <Card>
           <div className="card-head">
             <div>
@@ -963,7 +1305,7 @@ function Dashboard({
             )}
           </div>
         </Card>
-        <Card>
+        {canManage && <Card>
           <div className="card-head">
             <div>
               <h2>Recent invoices</h2>
@@ -1013,7 +1355,7 @@ function Dashboard({
               ))
             )}
           </div>
-        </Card>
+        </Card>}
       </div>
     </>
   )
@@ -1039,6 +1381,7 @@ function Customers({
   setPage: (p: Page) => void
   openSheet: (s: string) => void
 }) {
+  const canManage = useCanManage()
   const [view, setView] = useState("Active")
   const filtered = useMemo(() => {
     return customers.filter((c) => {
@@ -1055,9 +1398,11 @@ function Customers({
         title="Customers"
         eyebrow={`02 · ${customers.length} customer profiles loaded`}
       >
-        <Button icon="plus" onClick={() => openSheet("customer")}>
-          New Customer
-        </Button>
+        {canManage && (
+          <Button icon="plus" onClick={() => openSheet("customer")}>
+            New Customer
+          </Button>
+        )}
       </PageHeader>
       <div className="toolbar">
         <Search
@@ -1075,8 +1420,8 @@ function Customers({
             icon="people"
             title="No customers match your search"
             text="Try clearing your search filters or create a new customer profile."
-            actionText="New Customer"
-            onAction={() => openSheet("customer")}
+            actionText={canManage ? "New Customer" : undefined}
+            onAction={canManage ? () => openSheet("customer") : undefined}
           />
         ) : (
           <div className="data-table customer-table">
@@ -1150,6 +1495,7 @@ function CustomerDetail({
   setPage: (p: Page) => void
   onSelectInvoice: (id: string) => void
 }) {
+  const canManage = useCanManage()
   const [tab, setTab] = useState("Vehicles")
 
   if (loading) {
@@ -1206,14 +1552,16 @@ function CustomerDetail({
           <span>
             <Icon name="star" filled /> {customer.loyaltyPoints} points
           </span>
-          <Button tone="secondary" onClick={() => openSheet("redeem")}>
-            Redeem points
-          </Button>
+          {canManage && (
+            <Button tone="secondary" onClick={() => openSheet("redeem")}>
+              Redeem points
+            </Button>
+          )}
         </div>
       </div>
       <div className="section-tabs">
         <Segmented
-          items={["Vehicles", "Service History"]}
+          items={canManage ? ["Vehicles", "Service History"] : ["Vehicles"]}
           active={tab}
           onChange={setTab}
         />
@@ -1225,17 +1573,19 @@ function CustomerDetail({
               <h2>Registered vehicles</h2>
               <p>{vehicles.length} vehicle(s) attached to this customer</p>
             </div>
-            <Button icon="plus" onClick={() => openSheet("vehicle")}>
-              Register Vehicle
-            </Button>
+            {canManage && (
+              <Button icon="plus" onClick={() => openSheet("vehicle")}>
+                Register Vehicle
+              </Button>
+            )}
           </div>
           {vehicles.length === 0 ? (
             <Empty
               icon="car"
               title="No vehicles registered"
               text="Register a vehicle for this customer to start opening repair orders and service tasks."
-              actionText="Register Vehicle"
-              onAction={() => openSheet("vehicle")}
+              actionText={canManage ? "Register Vehicle" : undefined}
+              onAction={canManage ? () => openSheet("vehicle") : undefined}
             />
           ) : (
             <div className="vehicle-grid">
@@ -1252,7 +1602,7 @@ function CustomerDetail({
                         ? `${v.cargoVolume ?? 0} m³ cargo · Base service $${v.baseServiceFee.toFixed(2)}`
                         : `${v.engineCC ?? 0} CC · Base service $${v.baseServiceFee.toFixed(2)}`
                   }
-                  onViewHistory={() => setTab("Service History")}
+                  onViewHistory={() => canManage && setTab("Service History")}
                 />
               ))}
             </div>
@@ -1376,11 +1726,15 @@ function Employees({
   loading,
   openSheet,
   onLogOvertime,
+  isManager,
+  onProvisionAccount,
 }: {
   employees: IEmployee[]
   loading: boolean
   openSheet: (s: string) => void
   onLogOvertime: (id: string, hours: number) => void
+  isManager: boolean
+  onProvisionAccount: (id: string) => void
 }) {
   const [filter, setFilter] = useState("All")
   const [specFilter, setSpecFilter] = useState("All")
@@ -1412,9 +1766,11 @@ function Employees({
         title="Employees"
         eyebrow={`04 · ${employees.length} team members`}
       >
-        <Button icon="plus" onClick={() => openSheet("employee")}>
-          New Employee
-        </Button>
+        {isManager && (
+          <Button icon="plus" onClick={() => openSheet("employee")}>
+            New Employee
+          </Button>
+        )}
       </PageHeader>
       <div className="toolbar">
         <Segmented
@@ -1443,8 +1799,8 @@ function Employees({
           icon="wrench"
           title="No employees found"
           text="Create a new mechanic or manager in the system."
-          actionText="New Employee"
-          onAction={() => openSheet("employee")}
+          actionText={isManager ? "New Employee" : undefined}
+          onAction={isManager ? () => openSheet("employee") : undefined}
         />
       ) : (
         <div className="employee-grid">
@@ -1482,7 +1838,7 @@ function Employees({
                     : `Base $${e.baseSalary.toFixed(2)} + Bonus $${(e.monthlyBonus ?? 0).toFixed(2)}`}
                 </span>
               </div>
-              {e.type === "MECHANIC" ? (
+              {e.type === "MECHANIC" && isManager ? (
                 <button
                   type="button"
                   className="card-button"
@@ -1491,7 +1847,7 @@ function Employees({
                 >
                   <Icon name="clock" /> Log overtime <span>+1.0h</span>
                 </button>
-              ) : (
+              ) : e.type === "MANAGER" ? (
                 <div
                   style={{
                     padding: "8px 12px",
@@ -1508,6 +1864,15 @@ function Employees({
                   <Icon name="star" size={14} /> Manager Bonus: $
                   {(e.monthlyBonus ?? 0).toFixed(2)}
                 </div>
+              ) : null}
+              {isManager && (
+                <button
+                  type="button"
+                  className="card-button"
+                  onClick={() => onProvisionAccount(e.id)}
+                >
+                  <Icon name="lock" /> Provision login
+                </button>
               )}
             </Card>
           ))}
@@ -1701,6 +2066,7 @@ function Inventory({
   openSheet: (s: string) => void
   onSelectPart: (partCode: string) => void
 }) {
+  const canManage = useCanManage()
   const [filter, setFilter] = useState("All")
   const [search, setSearch] = useState("")
 
@@ -1731,9 +2097,11 @@ function Inventory({
         >
           Inventory Report
         </Button>
-        <Button icon="plus" onClick={() => openSheet("part")}>
-          New Part
-        </Button>
+        {canManage && (
+          <Button icon="plus" onClick={() => openSheet("part")}>
+            New Part
+          </Button>
+        )}
       </PageHeader>
       <div className="toolbar">
         <Search
@@ -1755,8 +2123,8 @@ function Inventory({
             icon="box"
             title="No inventory parts match"
             text="Add a new spare part to your garage catalog."
-            actionText="New Part"
-            onAction={() => openSheet("part")}
+            actionText={canManage ? "New Part" : undefined}
+            onAction={canManage ? () => openSheet("part") : undefined}
           />
         ) : (
           <div className="data-table inventory-table">
@@ -1787,16 +2155,20 @@ function Inventory({
                     : "Initial Stock"}
                 </span>
                 <Badge status={r.lowStock ? "LOW STOCK" : "IN STOCK"} />
-                <button
-                  type="button"
-                  className="restock"
-                  onClick={() => {
-                    onSelectPart(r.partCode)
-                    openSheet("restock")
-                  }}
-                >
-                  Restock
-                </button>
+                {canManage ? (
+                  <button
+                    type="button"
+                    className="restock"
+                    onClick={() => {
+                      onSelectPart(r.partCode)
+                      openSheet("restock")
+                    }}
+                  >
+                    Restock
+                  </button>
+                ) : (
+                  <span />
+                )}
               </div>
             ))}
           </div>
@@ -2395,7 +2767,7 @@ function States({
             </p>
             {backendStatus.pingMs && (
               <p style={{ fontSize: 12, color: "var(--gray)" }}>
-                Latency: {backendStatus.pingMs} ms · Supabase PostgreSQL active
+                Latency: {backendStatus.pingMs} ms · MySQL active
               </p>
             )}
             <div style={{ marginTop: 14 }}>
@@ -2543,8 +2915,8 @@ function PrototypeFlow({ setPage }: { setPage: (p: Page) => void }) {
           <div>
             <h2>Customer to itemized receipt</h2>
             <p>
-              Live full-stack workflow connecting Java 21 Spring Boot + Supabase
-              Postgres. Select any node to jump straight to that stage.
+              Live full-stack workflow connecting Java 21 Spring Boot + MySQL.
+              Select any node to jump straight to that stage.
             </p>
           </div>
         </div>
@@ -2593,6 +2965,7 @@ function SheetContent({
   selectedInvoiceId,
   selectedTaskId,
   selectedPartCode,
+  selectedEmployeeId,
   customers,
   vehicles,
   employees,
@@ -2600,6 +2973,7 @@ function SheetContent({
   invoices,
   setSelectedInvoiceId,
   setSelectedCustomerId,
+  currentUser,
 }: {
   sheet: string
   close: () => void
@@ -2610,6 +2984,7 @@ function SheetContent({
   selectedInvoiceId: string | null
   selectedTaskId: string | null
   selectedPartCode: string | null
+  selectedEmployeeId: string | null
   customers: ICustomer[]
   vehicles: IVehicle[]
   employees: IEmployee[]
@@ -2617,9 +2992,109 @@ function SheetContent({
   invoices: IInvoiceSummary[]
   setSelectedInvoiceId: (id: string) => void
   setSelectedCustomerId: (id: string) => void
+  currentUser: IAuthUser
 }) {
+  const canManage = useCanManage()
   const [errorMsg, setErrorMsg] = useState("")
   const [loading, setLoading] = useState(false)
+
+  if (sheet === "change-password") {
+    const handleChangePassword = async (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault()
+      setErrorMsg("")
+      const form = event.currentTarget
+      const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement).value
+      const currentPassword = value("currentPassword")
+      const newPassword = value("newPassword")
+      if (newPassword !== value("confirmPassword")) {
+        setErrorMsg("New passwords do not match.")
+        return
+      }
+      if (newPassword === currentPassword) {
+        setErrorMsg("New password must be different from the current password.")
+        return
+      }
+
+      setLoading(true)
+      try {
+        await authApi.changePassword({ currentPassword, newPassword })
+        toast("Password changed. Use the new password next time you sign in.")
+        close()
+      } catch (err) {
+        if (err instanceof ApiErrorResponse) {
+          const fieldMessages = err.error.fieldErrors?.map((f) => f.message).join(" ")
+          setErrorMsg(fieldMessages || err.error.message)
+        } else {
+          setErrorMsg(String(err))
+        }
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    return (
+      <Sheet title="Change password" onClose={close}>
+        <form onSubmit={handleChangePassword} className="sheet-body">
+          <p>Enter your current password, then choose a new one of at least 12 characters.</p>
+          <Field label="Current password" name="currentPassword" type="password" autoComplete="current-password" required />
+          <Field label="New password" name="newPassword" type="password" minLength={12} maxLength={72} autoComplete="new-password" required />
+          <Field label="Confirm new password" name="confirmPassword" type="password" minLength={12} maxLength={72} autoComplete="new-password" required />
+          {errorMsg && <ErrorBanner text={errorMsg} />}
+          <div className="sheet-actions">
+            <Button tone="secondary" onClick={close}>Cancel</Button>
+            <Button type="submit" disabled={loading}>
+              {loading ? "Saving..." : "Change password"}
+            </Button>
+          </div>
+        </form>
+      </Sheet>
+    )
+  }
+
+  if (sheet === "employee-account") {
+    const employee = employees.find((candidate) => candidate.id === selectedEmployeeId)
+    if (!employee) return null
+
+    const handleProvisionAccount = async (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault()
+      setErrorMsg("")
+      const form = event.currentTarget
+      const password = (form.elements.namedItem("password") as HTMLInputElement).value
+      const confirmation = (form.elements.namedItem("confirmPassword") as HTMLInputElement).value
+      if (password !== confirmation) {
+        setErrorMsg("Passwords do not match.")
+        return
+      }
+
+      setLoading(true)
+      try {
+        await employeesApi.provisionAccount(employee.id, { password })
+        toast(`Login account created for ${employee.name}.`)
+        close()
+      } catch (err) {
+        setErrorMsg(err instanceof ApiErrorResponse ? err.error.message : String(err))
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    return (
+      <Sheet title="Provision staff login" onClose={close}>
+        <form onSubmit={handleProvisionAccount} className="sheet-body">
+          <p>Create a login for {employee.name} ({employee.email}). Passwords must be at least 12 characters.</p>
+          <Field label="Temporary password" name="password" type="password" minLength={12} maxLength={72} autoComplete="new-password" required />
+          <Field label="Confirm password" name="confirmPassword" type="password" minLength={12} maxLength={72} autoComplete="new-password" required />
+          {errorMsg && <ErrorBanner text={errorMsg} />}
+          <div className="sheet-actions">
+            <Button tone="secondary" onClick={close}>Cancel</Button>
+            <Button type="submit" disabled={loading}>
+              {loading ? "Creating..." : "Create login"}
+            </Button>
+          </div>
+        </form>
+      </Sheet>
+    )
+  }
 
   // 1. New Customer Modal
   if (sheet === "customer") {
@@ -3000,6 +3475,8 @@ function SheetContent({
   if (sheet === "newTask") {
     const openInvoices = invoices.filter((i) => i.status === "OPEN")
     const mechanics = employees.filter((e) => e.type === "MECHANIC")
+    // Staff can't load the employee list (it has salaries), so a mechanic's new task is
+    // assigned to themselves.
 
     const handleCreateTask = async (e: React.FormEvent<HTMLFormElement>) => {
       e.preventDefault()
@@ -3077,6 +3554,13 @@ function SheetContent({
               style={{ minHeight: 80, padding: 12, borderRadius: 10 }}
             />
           </label>
+          {!canManage ? (
+            <label className="field" style={{ marginTop: 14 }}>
+              <span>Assigned Mechanic</span>
+              <input type="hidden" name="assignedMechanicId" value={currentUser.employeeId} />
+              <strong>{currentUser.name} (you)</strong>
+            </label>
+          ) : (
           <label className="field" style={{ marginTop: 14 }}>
             <span>Assign Qualified Mechanic</span>
             <select
@@ -3096,6 +3580,7 @@ function SheetContent({
               ))}
             </select>
           </label>
+          )}
           {errorMsg && <ErrorBanner text={errorMsg} />}
           <div className="sheet-footer">
             <Button tone="secondary" onClick={close}>
@@ -3911,8 +4396,21 @@ function SheetContent({
 // Root App Component
 // -------------------------------------------------------------
 export default function App() {
+  const [authStatus, setAuthStatus] = useState<"checking" | "authenticated" | "signed-out">("checking")
+  const [currentUser, setCurrentUser] = useState<IAuthUser | null>(null)
+  const [authError, setAuthError] = useState("")
+  const [authLoading, setAuthLoading] = useState(false)
   const [page, setPage] = useState<Page>("dashboard")
   const [sheet, setSheet] = useState("")
+  // Dark garage-photo theme by default, as in the design; remembered between launches.
+  const [dark, setDark] = useState(() => localStorage.getItem("autocare-theme") !== "light")
+  const toggleDark = () => {
+    setDark((value) => {
+      const next = !value
+      localStorage.setItem("autocare-theme", next ? "dark" : "light")
+      return next
+    })
+  }
   const [toast, setToast] = useState("")
 
   // Selected Entities
@@ -3924,6 +4422,7 @@ export default function App() {
   )
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
   const [selectedPartCode, setSelectedPartCode] = useState<string | null>(null)
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null)
 
   // Remote data state
   const [customers, setCustomers] = useState<ICustomer[]>([])
@@ -3960,16 +4459,85 @@ export default function App() {
     window.setTimeout(() => setToast(""), 3500)
   }
 
+  useEffect(() => {
+    let active = true
+    // The desktop app starts the backend itself, which takes a few seconds to boot,
+    // so keep retrying while the server is unreachable (network error = status 0).
+    const restoreSession = async () => {
+      try {
+        // First launch also sets up the built-in database, so allow extra time.
+        await waitForBackend({ timeoutMs: 180_000, isActive: () => active })
+        const user = await fetchCurrentUser()
+        if (!active) return
+        if (user) {
+          setCurrentUser(user)
+          setAuthStatus("authenticated")
+        } else {
+          setAuthStatus("signed-out")
+        }
+      } catch (error) {
+        if (!active) return
+        if (!isUnauthenticated(error)) {
+          setAuthError(
+            "Could not connect to the AutoCare server. Try closing and reopening AutoCare. "
+              + "Server logs: %LOCALAPPDATA%\\com.autocare.desktop\\logs (backend.log, mysql.log)",
+          )
+        }
+        setAuthStatus("signed-out")
+      }
+    }
+    void restoreSession()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const handleLogin = async (email: string, password: string) => {
+    setAuthLoading(true)
+    setAuthError("")
+    try {
+      const user = await signIn(email, password)
+      setCurrentUser(user)
+      setAuthStatus("authenticated")
+    } catch (error) {
+      setAuthError(
+        error instanceof ApiErrorResponse && error.error.status === 401
+          ? "Invalid email or password."
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      )
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  const handleLogout = async () => {
+    try {
+      await authApi.logout()
+      setCurrentUser(null)
+      setAuthStatus("signed-out")
+      setPage("dashboard")
+      setSheet("")
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const canManage = hasManagerAccess(currentUser)
+
   // Primary loader to sync all resources from the backend
   const refreshAll = async () => {
     setLoading(true)
     const start = Date.now()
     try {
+      // Staff without administrator access cannot read salaries. They do get the invoice
+      // list so they can pick an open invoice when creating a task.
       const [vTypes, custs, emps, invs, tsks, invSummaries] = await Promise.all(
         [
           vehiclesApi.getTypes(),
           customersApi.list(customerSearch),
-          employeesApi.list(),
+          canManage ? employeesApi.list() : Promise.resolve<IEmployee[]>([]),
           inventoryApi.list(),
           tasksApi.list(),
           invoicesApi.list(),
@@ -4010,34 +4578,37 @@ export default function App() {
 
   // Initial load
   useEffect(() => {
-    refreshAll()
-  }, [])
+    if (authStatus === "authenticated") void refreshAll()
+  }, [authStatus])
 
   // Refetch customers on search change
   useEffect(() => {
+    if (authStatus !== "authenticated") return
     customersApi
       .list(customerSearch)
       .then(setCustomers)
       .catch(console.error)
-  }, [customerSearch])
+  }, [customerSearch, authStatus])
 
   // Fetch detailed customer data whenever selectedCustomerId changes
   useEffect(() => {
-    if (!selectedCustomerId) return
+    if (authStatus !== "authenticated" || !selectedCustomerId) return
     Promise.all([
       customersApi.getVehicles(selectedCustomerId),
-      customersApi.getServiceHistory(selectedCustomerId),
+      canManage
+        ? customersApi.getServiceHistory(selectedCustomerId)
+        : Promise.resolve<IInvoiceSummary[]>([]),
     ])
       .then(([v, h]) => {
         setCustomerVehicles(v)
         setCustomerHistory(h)
       })
       .catch(console.error)
-  }, [selectedCustomerId])
+  }, [selectedCustomerId, authStatus, canManage])
 
   // Fetch detailed invoice whenever selectedInvoiceId changes
   useEffect(() => {
-    if (!selectedInvoiceId) return
+    if (authStatus !== "authenticated" || !selectedInvoiceId || !canManage) return
     Promise.all([
       invoicesApi.get(selectedInvoiceId),
       invoicesApi.getReceipt(selectedInvoiceId).catch(() => ""),
@@ -4047,7 +4618,7 @@ export default function App() {
         setReceiptText(rcpt)
       })
       .catch(console.error)
-  }, [selectedInvoiceId])
+  }, [selectedInvoiceId, authStatus, canManage])
 
   // Current customer object
   const currentCustomer = useMemo(
@@ -4151,7 +4722,9 @@ export default function App() {
   )
 
   const renderContent = () => {
-    switch (page) {
+    // Staff who reach an administrator-only page (e.g. via a stale link) land on the dashboard.
+    const visiblePage = !canManage && adminOnlyPages.has(page) ? "dashboard" : page
+    switch (visiblePage) {
       case "design":
         return <DesignSystem />
       case "dashboard":
@@ -4197,6 +4770,11 @@ export default function App() {
             loading={loading}
             openSheet={setSheet}
             onLogOvertime={handleLogOvertime}
+            isManager={canManage}
+            onProvisionAccount={(id) => {
+              setSelectedEmployeeId(id)
+              setSheet("employee-account")
+            }}
           />
         )
       case "tasks":
@@ -4261,15 +4839,35 @@ export default function App() {
     }
   }
 
+  if (authStatus !== "authenticated" || !currentUser) {
+    return (
+      <div className={`auth-shell ${dark ? "dark" : ""}`}>
+        <ThemeToggle dark={dark} onToggle={toggleDark} className="login-theme-toggle" />
+        {authStatus === "checking" ? (
+          <div className="login-screen">
+            <p>Starting AutoCare server...</p>
+          </div>
+        ) : (
+          <LoginScreen onLogin={handleLogin} error={authError} loading={authLoading} />
+        )}
+        {dark && <PhotoCredit />}
+      </div>
+    )
+  }
+
   return (
-    <div className="app-shell">
+    <CanManageContext.Provider value={canManage}>
+    <div className={`app-shell ${dark ? "dark" : ""}`}>
       <Sidebar
         page={page}
         setPage={setPage}
         taskCount={activeTaskCount}
+        currentUser={currentUser}
+        onLogout={() => void handleLogout()}
+        onChangePassword={() => setSheet("change-password")}
       />
       <main className="main">
-        <Topbar title={currentTitle} onRefresh={refreshAll} />
+        <Topbar title={currentTitle} onRefresh={refreshAll} dark={dark} onToggleDark={toggleDark} />
         <div className="page-content">{renderContent()}</div>
       </main>
 
@@ -4284,6 +4882,7 @@ export default function App() {
           selectedInvoiceId={selectedInvoiceId}
           selectedTaskId={selectedTaskId}
           selectedPartCode={selectedPartCode}
+          selectedEmployeeId={selectedEmployeeId}
           customers={customers}
           vehicles={customerVehicles}
           employees={employees}
@@ -4291,8 +4890,11 @@ export default function App() {
           invoices={invoices}
           setSelectedInvoiceId={setSelectedInvoiceId}
           setSelectedCustomerId={setSelectedCustomerId}
+          currentUser={currentUser}
         />
       )}
+
+      {dark && <PhotoCredit />}
 
       <div className={`toast ${toast ? "show" : ""}`}>
         <Icon name="check" />
@@ -4302,5 +4904,6 @@ export default function App() {
         </button>
       </div>
     </div>
+    </CanManageContext.Provider>
   )
 }

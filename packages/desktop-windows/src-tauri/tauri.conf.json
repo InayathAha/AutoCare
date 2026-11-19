@@ -1,0 +1,65 @@
+{
+  "$schema": "../../../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "AutoCare",
+  "version": "1.0.0",
+  "identifier": "com.autocare.desktop",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:8443",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build:desktop-all"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "AutoCare — Garage & Service Management",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1024,
+        "minHeight": 640,
+        "center": true,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob:",
+        "font-src": "'self' data:",
+        "connect-src": "'self' ipc: http://ipc.localhost http://localhost:8080 http://127.0.0.1:8080"
+      },
+      "devCsp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "publisher": "AutoCare Team",
+    "shortDescription": "Garage & Service Management System",
+    "category": "Business",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "resources": {
+      "resources/backend/autocare-backend.jar": "backend/autocare-backend.jar",
+      "resources/jre/": "jre/",
+      "resources/mysql/": "mysql/"
+    }
+  }
+}

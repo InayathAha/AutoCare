@@ -1,4 +1,13 @@
 # Development profile configuration
 spring:
+  config:
+    activate:
+      on-profile: dev
   flyway:
     locations: classpath:db/migration,classpath:db/dev-seed
+
+autocare:
+  security:
+    bootstrap-manager:
+      email: ${AUTOCARE_BOOTSTRAP_MANAGER_EMAIL:fiona.clark@garage.com}
+      password: ${AUTOCARE_BOOTSTRAP_MANAGER_PASSWORD}

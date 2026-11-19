@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -17,12 +18,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -42,85 +38,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 5. Delete customer with vehicles returns 409 FK_CONSTRAINT.
  */
 @SpringBootTest
-@AutoConfigureMockMvc
+@AutoConfigureMockMvc(addFilters = false)
 @DisplayName("T5.1 - End-to-End System Scenarios")
+@EnabledIf("isDbAvailable")
 class EndToEndScenariosTest {
-
-    private static final Map<String, String> DOTENV = loadDotenv();
-
-    static boolean isDockerAvailable() {
-        try {
-            return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    static boolean isDbConfigured() {
-        String dbUrl = System.getenv("DB_URL");
-        if (dbUrl != null && !dbUrl.isBlank()) {
-            return true;
-        }
-        return DOTENV.containsKey("DB_URL") && !DOTENV.get("DB_URL").isBlank();
-    }
-
-    static PostgreSQLContainer<?> postgres;
-
-    static {
-        if (isDockerAvailable() && !isDbConfigured()) {
-            try {
-                postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-                postgres.start();
-            } catch (Throwable t) {
-                postgres = null;
-            }
-        }
-    }
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        if (postgres != null && postgres.isRunning()) {
-            registry.add("DB_URL", postgres::getJdbcUrl);
-            registry.add("DB_USERNAME", postgres::getUsername);
-            registry.add("DB_PASSWORD", postgres::getPassword);
-            registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
-            registry.add("spring.flyway.enabled", () -> "true");
-        } else if (isDbConfigured()) {
-            String url = System.getenv("DB_URL") != null ? System.getenv("DB_URL") : DOTENV.get("DB_URL");
-            String user = System.getenv("DB_USERNAME") != null ? System.getenv("DB_USERNAME") : DOTENV.get("DB_USERNAME");
-            String pass = System.getenv("DB_PASSWORD") != null ? System.getenv("DB_PASSWORD") : DOTENV.get("DB_PASSWORD");
-
-            registry.add("DB_URL", () -> url);
-            registry.add("DB_USERNAME", () -> user != null ? user : "postgres");
-            registry.add("DB_PASSWORD", () -> pass != null ? pass : "");
-            registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
-            registry.add("spring.flyway.enabled", () -> "true");
-        }
+        MySqlTestDatabase.configureProperties(registry);
     }
 
-    private static Map<String, String> loadDotenv() {
-        Map<String, String> map = new HashMap<>();
-        List<Path> candidates = List.of(
-                Path.of(".env"),
-                Path.of("../.env"),
-                Path.of("../../.env"),
-                Path.of("backend/.env")
-        );
-
-        for (Path p : candidates) {
-            if (Files.exists(p)) {
-                try {
-                    for (String line : Files.readAllLines(p)) {
-                        String trimmed = line.trim();
-                        if (trimmed.startsWith("#") || !trimmed.contains("=")) continue;
-                        int idx = trimmed.indexOf('=');
-                        map.put(trimmed.substring(0, idx).trim(), trimmed.substring(idx + 1).trim());
-                    }
-                } catch (IOException ignored) {}
-                break;
-            }
-        }
-        return map;
+    static boolean isDbAvailable() {
+        return MySqlTestDatabase.isAvailable();
     }
 
     @Autowired

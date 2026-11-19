@@ -36,7 +36,8 @@ export default defineConfig(({ mode }) => {
     server: {
       host: process.env.FIGMA_DEV_SERVER_HOST || "0.0.0.0",
       port: parseInt(process.env.PORT || "8443"),
-      strictPort: false,
+      // Tauri's devUrl points at a fixed port, so fail fast instead of drifting.
+      strictPort: Boolean(process.env.TAURI_ENV_PLATFORM),
       proxy: {
         "/api": {
           target: process.env.BACKEND_URL || process.env.API_URL || "http://localhost:8080",

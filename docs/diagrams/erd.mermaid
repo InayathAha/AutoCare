@@ -3,6 +3,7 @@ erDiagram
     CUSTOMERS ||--o{ INVOICES : "billed to"
     VEHICLES ||--o{ INVOICES : "serviced in"
     EMPLOYEES ||--o{ SERVICE_TASKS : "assigned to"
+    EMPLOYEES ||--o| AUTH_USERS : "has login"
     INVOICES ||--|{ SERVICE_TASKS : "itemizes (composition)"
     SERVICE_TASKS ||--o{ TASK_USED_PARTS : "consumes"
     INVENTORY_ITEMS ||--o{ TASK_USED_PARTS : "part snapshot"
@@ -13,8 +14,8 @@ erDiagram
         varchar(20) phone
         varchar(100) email UK
         integer loyalty_points
-        timestamptz created_at
-        timestamptz updated_at
+        datetime(6) created_at
+        datetime(6) updated_at
     }
 
     VEHICLES {
@@ -27,7 +28,7 @@ erDiagram
         integer seating_capacity
         numeric(6,2) cargo_volume
         integer engine_cc
-        timestamptz registered_at
+        datetime(6) registered_at
     }
 
     EMPLOYEES {
@@ -41,7 +42,13 @@ erDiagram
         numeric(6,2) overtime_hours
         numeric(8,2) hourly_rate
         numeric(10,2) monthly_bonus
-        timestamptz hired_at
+        datetime(6) hired_at
+    }
+
+    AUTH_USERS {
+        varchar(36) employee_id PK, FK
+        varchar(60) password_hash
+        datetime(6) created_at
     }
 
     INVENTORY_ITEMS {
@@ -50,7 +57,7 @@ erDiagram
         numeric(10,2) unit_price
         integer stock_quantity
         integer reorder_threshold
-        timestamptz last_restocked_at
+        datetime(6) last_restocked_at
     }
 
     INVOICES {
@@ -62,8 +69,8 @@ erDiagram
         numeric(5,2) tax_rate
         numeric(10,2) total_amount
         varchar(20) payment_status
-        timestamptz issued_at
-        timestamptz settled_at
+        datetime(6) issued_at
+        datetime(6) settled_at
     }
 
     SERVICE_TASKS {
@@ -76,15 +83,15 @@ erDiagram
         numeric(10,2) labor_charge
         numeric(10,2) parts_cost
         numeric(10,2) total_task_cost
-        timestamptz created_at
+        datetime(6) created_at
     }
 
     TASK_USED_PARTS {
-        bigserial used_part_id PK
+        bigint auto_increment used_part_id PK
         varchar(36) task_id FK
         varchar(50) part_code FK
         integer quantity
         numeric(10,2) unit_price
         numeric(10,2) subtotal
-        timestamptz attached_at
+        datetime(6) attached_at
     }

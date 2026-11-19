@@ -1,25 +1,48 @@
 import type { IApiError } from '../types';
 
-// Resolve API base URL across Vercel service bindings, Vite build variables, and local dev
-function resolveApiBaseUrl(): string {
-  // 1. Runtime service binding injected by Vercel (process.env.API_URL)
-  if (typeof process !== 'undefined' && process.env?.API_URL) {
-    const bound = process.env.API_URL.replace(/\/+$/, '');
-    return `${bound}/api/v1`;
-  }
-  // 2. Build-time or deployment environment variable
-  if (import.meta.env?.VITE_API_BASE_URL) {
-    return import.meta.env.VITE_API_BASE_URL;
-  }
-  // 3. Browser environment on Vercel deployment: use relative path to route through Vercel /api rewrite
-  if (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
-    return '/api/v1';
-  }
-  // 4. Local development default
-  return 'http://localhost:8080/api/v1';
+/**
+ * Platform-neutral HTTP client shared by the desktop (Tauri/web) and mobile (Expo) apps.
+ * It has no Vite, DOM or React Native imports. Each app tells it where the backend
+ * lives by calling {@link configureApi} once at startup.
+ */
+let rawBaseUrl = 'http://localhost:8080/api/v1';
+let csrfToken = '';
+let timeoutMs = 0;
+
+export interface ApiConfig {
+  /** Full base URL including `/api/v1`, or a relative path such as `/api/v1` on the web. */
+  baseUrl: string;
+  /**
+   * Give up on a request that gets no response within this many milliseconds and report it
+   * as a network error (status 0). 0 = no limit. The mobile app uses this so an unreachable
+   * server is detected quickly and the app switches to offline mode.
+   */
+  timeoutMs?: number;
 }
 
-const rawBaseUrl = resolveApiBaseUrl();
+export function configureApi(config: ApiConfig): void {
+  rawBaseUrl = config.baseUrl.replace(/\/+$/, '');
+  timeoutMs = config.timeoutMs ?? 0;
+}
+
+export function getApiBaseUrl(): string {
+  return rawBaseUrl;
+}
+
+export function setCsrfToken(token: string): void {
+  csrfToken = token;
+}
+
+/**
+ * Builds `?a=1&b=2` from the defined, non-empty values. Used instead of
+ * URLSearchParams.set(), which React Native's built-in polyfill may not implement.
+ */
+export function buildQuery(params: Record<string, string | undefined | null>): string {
+  const parts = Object.entries(params)
+    .filter(([, value]) => value != null && value !== '')
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value as string)}`);
+  return parts.length ? `?${parts.join('&')}` : '';
+}
 
 export function joinUrl(base: string, endpoint: string): string {
   const cleanBase = base.replace(/\/+$/, '');
@@ -44,18 +67,28 @@ export async function request<T>(
   const url = joinUrl(rawBaseUrl, endpoint);
 
   const headers = new Headers(options.headers || {});
+  const method = (options.method || 'GET').toUpperCase();
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && csrfToken) {
+    headers.set('X-XSRF-TOKEN', csrfToken);
+  }
   if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
 
   let response: Response;
+  const controller = timeoutMs > 0 && !options.signal ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     response = await fetch(url, {
       ...options,
+      credentials: 'include',
       headers,
+      signal: controller?.signal ?? options.signal,
     });
   } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
+    const errorMsg = controller?.signal.aborted
+      ? `no response within ${timeoutMs} ms`
+      : err instanceof Error ? err.message : String(err);
     const apiError: IApiError = {
       timestamp: new Date().toISOString(),
       status: 0,
@@ -65,6 +98,8 @@ export async function request<T>(
       path: endpoint,
     };
     throw new ApiErrorResponse(apiError);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   const contentType = response.headers.get('content-type') || '';

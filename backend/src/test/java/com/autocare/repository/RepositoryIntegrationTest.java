@@ -1,6 +1,9 @@
 package com.autocare.repository;
 
+import com.autocare.MySqlTestDatabase;
 import com.autocare.domain.*;
+import com.autocare.security.AuthUser;
+import com.autocare.security.AuthUserRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
@@ -11,13 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
-
 import jakarta.persistence.EntityManager;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,101 +28,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * 2. Low-stock query returns items with stockQuantity <= reorderThreshold.
  * 3. FK violation occurs when attempting to delete a customer who has registered vehicles.
  * 4. Snapshot price independence (modifying inventory unit price does not alter existing task used part snapshot).
- * 5. CHECK constraint violation when attempting to set stock_quantity negative in PostgreSQL.
+ * 5. CHECK constraint violation when attempting to set stock_quantity negative in MySQL.
  */
 @SpringBootTest
 @DisplayName("T3.2 - Repository & Persistence Acceptance Suite")
+@EnabledIf("isDbAvailable")
 class RepositoryIntegrationTest {
-
-    private static final Map<String, String> DOTENV = loadDotenv();
-
-    static boolean isDockerAvailable() {
-        try {
-            return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    static boolean isDbConfigured() {
-        String dbUrl = System.getenv("DB_URL");
-        if (dbUrl != null && !dbUrl.isBlank()) {
-            return true;
-        }
-        return DOTENV.containsKey("DB_URL") && !DOTENV.get("DB_URL").isBlank();
-    }
-
-    static PostgreSQLContainer<?> postgres;
-
-    static {
-        if (isDockerAvailable() && !isDbConfigured()) {
-            try {
-                postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-                postgres.start();
-            } catch (Throwable t) {
-                postgres = null;
-            }
-        }
-    }
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        if (postgres != null && postgres.isRunning()) {
-            registry.add("DB_URL", postgres::getJdbcUrl);
-            registry.add("DB_USERNAME", postgres::getUsername);
-            registry.add("DB_PASSWORD", postgres::getPassword);
-            registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
-            registry.add("spring.flyway.enabled", () -> "true");
-        } else if (isDbConfigured()) {
-            String url = System.getenv("DB_URL") != null ? System.getenv("DB_URL") : DOTENV.get("DB_URL");
-            String user = System.getenv("DB_USERNAME") != null ? System.getenv("DB_USERNAME") : DOTENV.get("DB_USERNAME");
-            String pass = System.getenv("DB_PASSWORD") != null ? System.getenv("DB_PASSWORD") : DOTENV.get("DB_PASSWORD");
-
-            registry.add("DB_URL", () -> url);
-            registry.add("DB_USERNAME", () -> user != null ? user : "postgres");
-            registry.add("DB_PASSWORD", () -> pass != null ? pass : "");
-            registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
-            registry.add("spring.flyway.enabled", () -> "true");
-        } else {
-            registry.add("DB_URL", () -> "jdbc:postgresql://localhost:5432/unused");
-            registry.add("DB_USERNAME", () -> "unused");
-            registry.add("DB_PASSWORD", () -> "unused");
-            registry.add("spring.autoconfigure.exclude", () ->
-                    "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration," +
-                    "org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration," +
-                    "org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration");
-        }
+        MySqlTestDatabase.configureProperties(registry);
     }
 
     static boolean isDbAvailable() {
-        return (postgres != null && postgres.isRunning()) || isDbConfigured();
-    }
-
-    private static Map<String, String> loadDotenv() {
-        Map<String, String> map = new HashMap<>();
-        List<Path> candidates = List.of(
-                Path.of(".env"),
-                Path.of("../.env"),
-                Path.of("../../.env"),
-                Path.of("backend/.env")
-        );
-        for (Path p : candidates) {
-            if (Files.exists(p)) {
-                try {
-                    List<String> lines = Files.readAllLines(p);
-                    for (String line : lines) {
-                        String trimmed = line.trim();
-                        if (!trimmed.startsWith("#") && trimmed.contains("=")) {
-                            int idx = trimmed.indexOf('=');
-                            map.put(trimmed.substring(0, idx).trim(), trimmed.substring(idx + 1).trim());
-                        }
-                    }
-                    break;
-                } catch (IOException ignored) {
-                }
-            }
-        }
-        return map;
+        return MySqlTestDatabase.isAvailable();
     }
 
     @Autowired(required = false)
@@ -148,6 +64,9 @@ class RepositoryIntegrationTest {
 
     @Autowired(required = false)
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired(required = false)
+    private AuthUserRepository authUserRepository;
 
     @Autowired(required = false)
     private EntityManager entityManager;
@@ -240,7 +159,7 @@ class RepositoryIntegrationTest {
         customerRepository.save(savedCustomer);
         entityManager.flush();
 
-        // Direct SQL delete on customer while vehicle exists must be rejected by PostgreSQL FK ON DELETE RESTRICT
+        // Direct SQL delete on customer while vehicle exists must be rejected by the MySQL FK.
         assertThatThrownBy(() -> {
             jdbcTemplate.update("DELETE FROM customers WHERE customer_id = ?", savedCustomer.getId());
         }).isInstanceOf(DataIntegrityViolationException.class);
@@ -300,17 +219,37 @@ class RepositoryIntegrationTest {
     @Test
     @EnabledIf("isDbAvailable")
     @Transactional
-    @DisplayName("Check 5: CHECK constraint on inventory_items rejects negative stock_quantity in PostgreSQL")
+    @DisplayName("Check 5: CHECK constraint on inventory_items rejects negative stock_quantity in MySQL")
     void check5_checkConstraintRejectsNegativeStock() {
         String uid = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         String partCode = "CHK-" + uid;
 
-        // Direct SQL insert with stock_quantity < 0 must be rejected by PostgreSQL CHECK (stock_quantity >= 0)
+        // Direct SQL insert with stock_quantity < 0 must be rejected by MySQL CHECK (stock_quantity >= 0)
         assertThatThrownBy(() -> {
             jdbcTemplate.update(
                     "INSERT INTO inventory_items (part_code, part_name, unit_price, stock_quantity, reorder_threshold) VALUES (?, 'Check Part', 15.00, -5, 2)",
                     partCode
             );
         }).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @EnabledIf("isDbAvailable")
+    @Transactional
+    @DisplayName("existsManagerAccount() is true only once a Manager has a login")
+    void existsManagerAccount_detectsManagerLogins() {
+        authUserRepository.deleteAll();
+        String uid = UUID.randomUUID().toString().substring(0, 6);
+        Mechanic mechanic = employeeRepository.save(new Mechanic(UUID.randomUUID().toString(), "Setup Mech " + uid,
+                "077444" + uid, "setup_mech_" + uid + "@garage.com", 2500.0, "Engine", 25.0));
+        authUserRepository.save(new AuthUser(mechanic, "$2a$10$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345"));
+        entityManager.flush();
+        assertThat(authUserRepository.existsManagerAccount()).isFalse();
+
+        Manager manager = employeeRepository.save(new Manager(UUID.randomUUID().toString(), "Setup Mgr " + uid,
+                "077555" + uid, "setup_mgr_" + uid + "@garage.com", 3500.0, 100.0));
+        authUserRepository.save(new AuthUser(manager, "$2a$10$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz12345"));
+        entityManager.flush();
+        assertThat(authUserRepository.existsManagerAccount()).isTrue();
     }
 }

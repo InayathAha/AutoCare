@@ -9,9 +9,9 @@ Maps to the proposal's five milestones. M1 (proposal and design) is done. Work M
 ## Milestone 2 — Backend core OOP models
 
 ### T2.0 Project scaffold
-- Spring Boot 3, Java 21, Maven. Dependencies: web, data-jpa, validation, postgresql, flyway-core (plus flyway-database-postgresql), actuator, test starter, Testcontainers PostgreSQL.
+- Spring Boot 3, Java 21, Maven. Dependencies: web, data-jpa, validation, MySQL Connector/J, flyway-core, flyway-mysql, actuator, test starter.
 - Package skeleton from `AGENTS.md` §5. `application.yml` per `03-database-schema.md` §3. `.env.example`, `.gitignore` (excludes `.env`).
-- **Accept:** `mvn verify` passes; app boots against a Testcontainers or Supabase DB with an empty schema.
+- **Accept:** `mvn verify` passes; app boots against a locally installed MySQL database with an empty schema.
 
 > **Prompt:** Read AGENTS.md and docs/03-database-schema.md §3. Scaffold the Spring Boot backend in `backend/` with the dependencies, package skeleton, `application.yml` and `.env.example` described. Add a smoke test that boots the context. Do not create any domain classes yet.
 
@@ -49,16 +49,16 @@ Maps to the proposal's five milestones. M1 (proposal and design) is done. Work M
 ## Milestone 3 — Database and persistence layer
 
 ### T3.1 Flyway schema
-- Create `V1__init_schema.sql` from `03-database-schema.md` §2 verbatim, then apply to Supabase.
-- **Accept:** `flyway migrate` succeeds; `ddl-auto=validate` boots; RLS enabled on every table.
+- Create `V1__init_schema.sql` from `03-database-schema.md` §2 verbatim for MySQL 8.4.
+- **Accept:** `flyway migrate` succeeds and `ddl-auto=validate` boots on MySQL.
 
-> **Prompt:** Read AGENTS.md and docs/03-database-schema.md. Create `V1__init_schema.sql` exactly as in §2. Add a Testcontainers-based test that migrates a fresh Postgres and boots the JPA context with `validate`. Do not edit the SQL beyond fixing genuine errors; log any fix in DECISIONS.md.
+> **Prompt:** Read AGENTS.md and docs/03-database-schema.md. Create `V1__init_schema.sql` exactly as in §2. Add an integration test that migrates fresh MySQL and boots the JPA context with `validate`. Log genuine schema fixes in DECISIONS.md.
 
 ### T3.2 Repositories
-- Interfaces per §5; Testcontainers `@DataJpaTest` for each.
+- Interfaces per §5; integration tests against local MySQL.
 - **Accept:** polymorphic load check (`Car` returned for CAR rows); low-stock query; FK violation on deleting a customer with vehicles; snapshot price independence; CHECK violation on negative stock via native SQL.
 
-> **Prompt:** Read AGENTS.md and docs/03-database-schema.md §4, §5, §7. Implement repositories and a `@DataJpaTest` suite on Testcontainers that proves each acceptance check in §7.
+> **Prompt:** Read AGENTS.md and docs/03-database-schema.md §4, §5, §7. Implement repositories and an integration test suite against local MySQL that proves each acceptance check in §7.
 
 ### T3.3 Dev seed data
 - `V2__seed_dev_data.sql` in a `dev`-only location per §6.
@@ -66,9 +66,9 @@ Maps to the proposal's five milestones. M1 (proposal and design) is done. Work M
 
 > **Prompt:** Read docs/03-database-schema.md §6. Add the seed migration under `db/dev-seed/` and wire `application-dev.yml` to include that location. Seed values must satisfy every CHECK constraint.
 
-### T3.4 Supabase hardening
-- Confirm RLS enabled, no anon policies; document pooler choice and env variables in `README`; confirm no credentials in git history.
-- **Accept:** a request using the project's anon key against the Supabase REST endpoint returns no rows from any table.
+### T3.4 Local MySQL setup
+- Document direct MySQL connection, credentials, and schema setup in `README`.
+- **Accept:** a new local MySQL instance starts, migrates, and loads dev seed data.
 
 ---
 
@@ -107,14 +107,14 @@ Maps to the proposal's five milestones. M1 (proposal and design) is done. Work M
 
 ## Milestone 5 — Verification and final defence
 
-### T5.1 End-to-end scenarios (Testcontainers + MockMvc, or Playwright)
+### T5.1 End-to-end scenarios (local MySQL + MockMvc, or Playwright)
 1. Register customer + Car → open invoice → create task → add part → labour → start → complete → issue → settle: totals match hand calculation; customer gains points; stock reduced.
 2. Insufficient stock returns 409 and leaves stock and task unchanged.
 3. Two concurrent `addPart` calls on a part with stock for only one: exactly one succeeds (needs `@Version` or pessimistic locking).
 4. Percentage discount above cap without manager returns 422; with a valid manager succeeds.
 5. Delete customer with vehicles returns 409.
 
-> **Prompt:** Read docs/05-task-plan.md T5.1 and docs/04-api-contract.md. Write the five scenarios as automated tests. Report any failing scenario with the cause instead of altering the expectations.
+> **Prompt:** Read docs/05-task-plan.md T5.1 and docs/04-api-contract.md. Write the five scenarios as automated tests against configured local MySQL. Report any failing scenario with the cause instead of altering the expectations.
 
 ### T5.2 OOP compliance review (peer review checklist)
 - [ ] No public setters on guarded state; no Lombok on domain classes

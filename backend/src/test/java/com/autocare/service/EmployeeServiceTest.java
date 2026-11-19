@@ -9,6 +9,11 @@ import com.autocare.exception.DuplicateResourceException;
 import com.autocare.mapper.EmployeeFactory;
 import com.autocare.mapper.EmployeeMapper;
 import com.autocare.repository.EmployeeRepository;
+import com.autocare.security.AuthUser;
+import com.autocare.security.AuthUserRepository;
+import com.autocare.security.ChangePasswordRequest;
+import com.autocare.security.CreateAccountRequest;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -31,6 +36,12 @@ class EmployeeServiceTest {
     @Mock
     private EmployeeRepository employeeRepository;
 
+    @Mock
+    private AuthUserRepository authUserRepository;
+
+    @Mock
+    private PasswordEncoder passwordEncoder;
+
     private final EmployeeFactory employeeFactory = new EmployeeFactory();
     private final EmployeeMapper employeeMapper = new EmployeeMapper();
 
@@ -38,7 +49,8 @@ class EmployeeServiceTest {
 
     @BeforeEach
     void setUp() {
-        employeeService = new EmployeeService(employeeRepository, employeeFactory, employeeMapper);
+        employeeService = new EmployeeService(
+                employeeRepository, employeeFactory, employeeMapper, authUserRepository, passwordEncoder);
     }
 
     @Test
@@ -68,6 +80,155 @@ class EmployeeServiceTest {
         assertThatThrownBy(() -> employeeService.create(req))
                 .isInstanceOf(DuplicateResourceException.class)
                 .hasMessageContaining("bob@test.com");
+    }
+
+    private AuthUser accountWithHash(String hash) {
+        Manager manager = new Manager("m1", "Fiona", "0771111111", "fiona@test.com", 3500.0, 500.0);
+        return new AuthUser(manager, hash);
+    }
+
+    @Test
+    @DisplayName("changePassword() stores the new encoded password when the current one matches")
+    void changePassword_success() {
+        AuthUser account = accountWithHash("$2a$old");
+        when(authUserRepository.findById("m1")).thenReturn(Optional.of(account));
+        when(passwordEncoder.matches("OldPassword123!", "$2a$old")).thenReturn(true);
+        when(passwordEncoder.encode("NewPassword456!")).thenReturn("$2a$new");
+
+        employeeService.changePassword("m1", new ChangePasswordRequest("OldPassword123!", "NewPassword456!"));
+
+        assertThat(account.getPasswordHash()).isEqualTo("$2a$new");
+    }
+
+    @Test
+    @DisplayName("changePassword() rejects a wrong current password and keeps the old one")
+    void changePassword_wrongCurrent_throws() {
+        AuthUser account = accountWithHash("$2a$old");
+        when(authUserRepository.findById("m1")).thenReturn(Optional.of(account));
+        when(passwordEncoder.matches("WrongPassword1!", "$2a$old")).thenReturn(false);
+
+        assertThatThrownBy(() -> employeeService.changePassword("m1",
+                new ChangePasswordRequest("WrongPassword1!", "NewPassword456!")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("Current password is incorrect");
+        assertThat(account.getPasswordHash()).isEqualTo("$2a$old");
+        verify(passwordEncoder, never()).encode(any());
+    }
+
+    @Test
+    @DisplayName("changePassword() rejects reusing the current password")
+    void changePassword_samePassword_throws() {
+        AuthUser account = accountWithHash("$2a$old");
+        when(authUserRepository.findById("m1")).thenReturn(Optional.of(account));
+        when(passwordEncoder.matches("SamePassword123!", "$2a$old")).thenReturn(true);
+
+        assertThatThrownBy(() -> employeeService.changePassword("m1",
+                new ChangePasswordRequest("SamePassword123!", "SamePassword123!")))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessageContaining("different");
+        assertThat(account.getPasswordHash()).isEqualTo("$2a$old");
+    }
+
+    @Test
+    @DisplayName("AuthUser.changePasswordHash() rejects a blank hash")
+    void authUser_changePasswordHash_rejectsBlank() {
+        AuthUser account = accountWithHash("$2a$old");
+
+        assertThatThrownBy(() -> account.changePasswordHash(" "))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(account.getPasswordHash()).isEqualTo("$2a$old");
+    }
+
+    @Test
+    @DisplayName("provisionAccount() stores a BCrypt-encoded password for an employee")
+    void provisionAccount_success() {
+        Mechanic mechanic = new Mechanic("m1", "Bob", "0771111111", "bob@test.com", 1000.0, "Engine", 15.0);
+        when(employeeRepository.findById("m1")).thenReturn(Optional.of(mechanic));
+        when(authUserRepository.existsByEmployee_Id("m1")).thenReturn(false);
+        when(passwordEncoder.encode("LongEnoughPassword1!")).thenReturn("$2a$encoded");
+        when(authUserRepository.save(any(AuthUser.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        employeeService.provisionAccount("m1", new CreateAccountRequest("LongEnoughPassword1!"));
+
+        verify(authUserRepository).save(argThat(account ->
+                account.getEmployee().getId().equals("m1")
+                        && account.getPasswordHash().equals("$2a$encoded")));
+    }
+
+    @Test
+    @DisplayName("provisionAccount() rejects a second account for the same employee")
+    void provisionAccount_duplicate_throws() {
+        Mechanic mechanic = new Mechanic("m1", "Bob", "0771111111", "bob@test.com", 1000.0, "Engine", 15.0);
+        when(employeeRepository.findById("m1")).thenReturn(Optional.of(mechanic));
+        when(authUserRepository.existsByEmployee_Id("m1")).thenReturn(true);
+
+        assertThatThrownBy(() -> employeeService.provisionAccount("m1",
+                new CreateAccountRequest("LongEnoughPassword1!")))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessageContaining("account already exists");
+        verify(authUserRepository, never()).save(any(AuthUser.class));
+    }
+
+    @Test
+    @DisplayName("registerManager() creates a Manager and its login account")
+    void registerManager_success() {
+        EmployeeRequest req = new EmployeeRequest("MANAGER", "Ada Admin", "0772222222", "ada@test.com", 3000.0, null, null, 200.0);
+        when(employeeRepository.existsByEmail("ada@test.com")).thenReturn(false);
+        when(employeeRepository.save(any(Manager.class))).thenAnswer(i -> i.getArgument(0));
+        when(employeeRepository.findById(any())).thenAnswer(i -> Optional.of(
+                new Manager(i.getArgument(0), "Ada Admin", "0772222222", "ada@test.com", 3000.0, 200.0)));
+        when(authUserRepository.existsByEmployee_Id(any())).thenReturn(false);
+        when(passwordEncoder.encode("LongEnoughPassword1!")).thenReturn("$2a$encoded");
+
+        EmployeeResponse actual = employeeService.registerManager(req, "LongEnoughPassword1!");
+
+        assertThat(actual.type()).isEqualTo("MANAGER");
+        assertThat(actual.email()).isEqualTo("ada@test.com");
+        verify(authUserRepository).save(argThat(account ->
+                account.getEmployee().getId().equals(actual.id())
+                        && account.getPasswordHash().equals("$2a$encoded")));
+    }
+
+    @Test
+    @DisplayName("registerFirstManager() creates the first administrator when none exists")
+    void registerFirstManager_whenNoAdmin_creates() {
+        EmployeeRequest req = new EmployeeRequest("MANAGER", "Owner One", "0773333333", "owner@test.com", 4000.0, null, null, 0.0);
+        when(authUserRepository.existsManagerAccount()).thenReturn(false);
+        when(employeeRepository.existsByEmail("owner@test.com")).thenReturn(false);
+        when(employeeRepository.save(any(Manager.class))).thenAnswer(i -> i.getArgument(0));
+        when(employeeRepository.findById(any())).thenAnswer(i -> Optional.of(
+                new Manager(i.getArgument(0), "Owner One", "0773333333", "owner@test.com", 4000.0, 0.0)));
+        when(authUserRepository.existsByEmployee_Id(any())).thenReturn(false);
+        when(passwordEncoder.encode("LongEnoughPassword1!")).thenReturn("$2a$encoded");
+
+        EmployeeResponse actual = employeeService.registerFirstManager(req, "LongEnoughPassword1!");
+
+        assertThat(actual.type()).isEqualTo("MANAGER");
+        verify(authUserRepository).save(any(AuthUser.class));
+    }
+
+    @Test
+    @DisplayName("registerFirstManager() is refused once an administrator login exists")
+    void registerFirstManager_whenAdminExists_throws() {
+        EmployeeRequest req = new EmployeeRequest("MANAGER", "Intruder", "0773333333", "x@test.com", 4000.0, null, null, 0.0);
+        when(authUserRepository.existsManagerAccount()).thenReturn(true);
+
+        assertThatThrownBy(() -> employeeService.registerFirstManager(req, "LongEnoughPassword1!"))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessageContaining("administrator account already exists");
+        verify(employeeRepository, never()).save(any());
+        verify(authUserRepository, never()).save(any(AuthUser.class));
+    }
+
+    @Test
+    @DisplayName("registerManager() rejects non-MANAGER requests")
+    void registerManager_nonManager_throws() {
+        EmployeeRequest req = new EmployeeRequest("MECHANIC", "Bob", "0771111111", "bob@test.com", 1000.0, "Engine", 15.0, null);
+
+        assertThatThrownBy(() -> employeeService.registerManager(req, "LongEnoughPassword1!"))
+                .isInstanceOf(BusinessRuleViolationException.class);
+        verify(employeeRepository, never()).save(any());
+        verify(authUserRepository, never()).save(any(AuthUser.class));
     }
 
     @Test

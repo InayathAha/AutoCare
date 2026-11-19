@@ -1,0 +1,23 @@
+{
+  "name": "autocare",
+  "private": true,
+  "description": "AutoCare client monorepo: shared core logic, Windows desktop app and Android app",
+  "workspaces": [
+    "packages/core-logic",
+    "packages/desktop-windows",
+    "packages/mobile-android"
+  ],
+  "scripts": {
+    "typecheck:core": "npm run typecheck -w @autocare/core-logic",
+    "desktop:dev": "npm run dev -w @autocare/desktop-windows",
+    "desktop:build": "npm run build -w @autocare/desktop-windows",
+    "desktop:tauri": "npm run desktop:build -w @autocare/desktop-windows",
+    "mobile:start": "npm run start -w @autocare/mobile-android",
+    "mobile:android": "npm run android -w @autocare/mobile-android",
+    "typecheck:mobile": "npm run typecheck -w @autocare/mobile-android"
+  },
+  "overrides": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  }
+}

@@ -126,7 +126,7 @@ Any invalid move throws `InvalidStateTransitionException`, which the REST layer 
 @Query("SELECT i FROM InventoryItem i WHERE i.partCode = :partCode")
 Optional<InventoryItem> findByPartCodeForUpdate(@Param("partCode") String partCode);
 ```
-`TaskService.addPart()` acquires a pessimistic write lock (`SELECT ... FOR UPDATE` in PostgreSQL). When two mechanics simultaneously attempt to use the last unit of a spare part, transaction 1 locks the row, validates stock, decrements to 0, and commits. Transaction 2 unblocks, reads the updated stock (0), fails the domain check `item.deductStock(quantity)`, and throws `InsufficientStockException` (HTTP 409).
+`TaskService.addPart()` acquires a pessimistic write lock (`SELECT ... FOR UPDATE` in MySQL). When two mechanics simultaneously attempt to use the last unit of a spare part, transaction 1 locks the row, validates stock, decrements to 0, and commits. Transaction 2 unblocks, reads the updated stock (0), fails the domain check `item.deductStock(quantity)`, and throws `InsufficientStockException` (HTTP 409).
 
 ### Q9: How is Manager Authorization enforced for discounts greater than the policy limit?
 **Answer:** In `Invoice.java` (`applyDiscount(double percentage, BillingPolicy policy, String managerId)`):
@@ -134,7 +134,7 @@ Optional<InventoryItem> findByPartCodeForUpdate(@Param("partCode") String partCo
 - In `InvoiceService.java`, if a `managerId` is supplied, it verifies that the employee exists and is an instance of `Manager`, then calls `manager.approveDiscount(invoice, percentage)`.
 - Without a valid manager, the REST endpoint returns HTTP 422 Unprocessable Entity with code `INVALID_DISCOUNT`.
 
-### Q10: How are database entities mapped to inheritance hierarchies in PostgreSQL?
+### Q10: How are database entities mapped to inheritance hierarchies in MySQL?
 **Answer:** Both `Vehicle` and `Employee` use JPA's `InheritanceType.SINGLE_TABLE` strategy:
 - `vehicles` table: has a `vehicle_type` discriminator column (`'CAR'`, `'VAN'`, `'MOTORCYCLE'`) and sparse subclass columns (`seating_capacity`, `cargo_volume`, `engine_cc`).
 - `employees` table: has an `employee_role` discriminator column (`'MECHANIC'`, `'MANAGER'`) and role-specific columns (`specialization`, `overtime_hours`, `hourly_rate`, `monthly_bonus`).
@@ -192,6 +192,6 @@ Deleting an unissued invoice deletes all of its itemized tasks.
 ### Q20: What automated testing strategies verify the system?
 **Answer:**
 1. **Domain Unit Tests:** Pure JUnit 5 tests running without Spring or database to verify domain invariants in isolation (`InvoiceTest`, `ServiceTaskTest`, `InventoryItemTest`, `VehicleTest`, `CustomerTest`).
-2. **Repository Integration Tests:** Testcontainers running PostgreSQL with Flyway migration to test SQL constraints and polymorphic queries (`RepositoryIntegrationTest`).
+2. **Repository Integration Tests:** Local MySQL with Flyway migrations tests SQL constraints and polymorphic queries (`RepositoryIntegrationTest`).
 3. **Service Integration Tests:** Verification of transactional rollbacks (`TaskServiceIntegrationTest`).
 4. **End-to-End Scenarios:** Full workflow tests exercising HTTP endpoints through MockMvc across all 5 user scenarios (`EndToEndScenariosTest`).

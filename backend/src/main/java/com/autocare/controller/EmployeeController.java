@@ -4,6 +4,7 @@ import com.autocare.dto.EmployeeRequest;
 import com.autocare.dto.EmployeeResponse;
 import com.autocare.dto.OvertimeRequest;
 import com.autocare.service.EmployeeService;
+import com.autocare.security.CreateAccountRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -34,6 +35,13 @@ public class EmployeeController {
                 .buildAndExpand(response.id())
                 .toUri();
         return ResponseEntity.created(location).body(response);
+    }
+
+    @PostMapping("/employees/{id}/account")
+    public ResponseEntity<Void> provisionAccount(@PathVariable("id") String employeeId,
+                                                 @Valid @RequestBody CreateAccountRequest request) {
+        employeeService.provisionAccount(employeeId, request);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/employees")

@@ -1,5 +1,6 @@
 package com.autocare.service;
 
+import com.autocare.MySqlTestDatabase;
 import com.autocare.domain.*;
 import com.autocare.dto.TaskPartRequest;
 import com.autocare.exception.InsufficientStockException;
@@ -11,12 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,103 +25,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @SpringBootTest
 @DisplayName("T4.1 - TaskService Transactional Stock Rollback Acceptance Test")
+@EnabledIf("isDbAvailable")
 class TaskServiceIntegrationTest {
-
-    private static final Map<String, String> DOTENV = loadDotenv();
-
-    static boolean isDockerAvailable() {
-        try {
-            return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    static boolean isDbConfigured() {
-        String dbUrl = System.getenv("DB_URL");
-        if (dbUrl != null && !dbUrl.isBlank()) {
-            return true;
-        }
-        return DOTENV.containsKey("DB_URL") && !DOTENV.get("DB_URL").isBlank();
-    }
-
-    static PostgreSQLContainer<?> postgres;
-
-    static {
-        if (isDockerAvailable() && !isDbConfigured()) {
-            try {
-                postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-                postgres.start();
-            } catch (Throwable t) {
-                postgres = null;
-            }
-        }
-    }
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        if (postgres != null && postgres.isRunning()) {
-            registry.add("DB_URL", postgres::getJdbcUrl);
-            registry.add("DB_USERNAME", postgres::getUsername);
-            registry.add("DB_PASSWORD", postgres::getPassword);
-            registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
-            registry.add("spring.flyway.enabled", () -> "true");
-        } else if (isDbConfigured()) {
-            String url = System.getenv("DB_URL") != null ? System.getenv("DB_URL") : DOTENV.get("DB_URL");
-            String user = System.getenv("DB_USERNAME") != null ? System.getenv("DB_USERNAME") : DOTENV.get("DB_USERNAME");
-            String pass = System.getenv("DB_PASSWORD") != null ? System.getenv("DB_PASSWORD") : DOTENV.get("DB_PASSWORD");
-
-            registry.add("DB_URL", () -> url);
-            registry.add("DB_USERNAME", () -> user != null ? user : "postgres");
-            registry.add("DB_PASSWORD", () -> pass != null ? pass : "");
-            registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
-            registry.add("spring.flyway.enabled", () -> "true");
-        } else {
-            registry.add("DB_URL", () -> "jdbc:postgresql://localhost:5432/unused");
-            registry.add("DB_USERNAME", () -> "unused");
-            registry.add("DB_PASSWORD", () -> "unused");
-            registry.add("spring.autoconfigure.exclude", () ->
-                    "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration," +
-                    "org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration," +
-                    "org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration");
-        }
+        MySqlTestDatabase.configureProperties(registry);
     }
 
     static boolean isDbAvailable() {
-        return (postgres != null && postgres.isRunning()) || isDbConfigured();
-    }
-
-    private static Map<String, String> loadDotenv() {
-        Map<String, String> map = new HashMap<>();
-        List<Path> candidates = List.of(
-                Path.of(".env"),
-                Path.of("../.env"),
-                Path.of("../../.env"),
-                Path.of("backend/.env")
-        );
-
-        for (Path p : candidates) {
-            if (Files.exists(p)) {
-                try {
-                    for (String line : Files.readAllLines(p)) {
-                        String trimmed = line.trim();
-                        if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
-                        int idx = trimmed.indexOf('=');
-                        if (idx > 0) {
-                            String k = trimmed.substring(0, idx).trim();
-                            String v = trimmed.substring(idx + 1).trim();
-                            if ((v.startsWith("\"") && v.endsWith("\"")) || (v.startsWith("'") && v.endsWith("'"))) {
-                                v = v.substring(1, v.length() - 1);
-                            }
-                            map.putIfAbsent(k, v);
-                        }
-                    }
-                    break;
-                } catch (IOException ignored) {
-                }
-            }
-        }
-        return map;
+        return MySqlTestDatabase.isAvailable();
     }
 
     @Autowired(required = false)

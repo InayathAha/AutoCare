@@ -92,7 +92,7 @@ The proposal leaves some numbers open. These defaults make the system buildable.
 
 ## 4. Out of scope
 
-User login and authorisation, payment gateways, email and SMS sending, multi-branch support, and any direct frontend-to-Supabase access.
+User login and authorisation, payment gateways, email and SMS sending, multi-branch support, and any direct frontend-to-database access.
 
 ## 5. Non-functional requirements
 

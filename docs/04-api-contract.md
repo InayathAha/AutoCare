@@ -1,6 +1,6 @@
 # 04 — API Contract (REST + DTOs + TypeScript)
 
-Base URL: `/api/v1`. JSON, camelCase. No authentication (out of scope). CORS allows the Vite dev origin (`http://localhost:5173`).
+Base URL: `/api/v1`. JSON, camelCase. Staff APIs require an authenticated employee session. Login sessions use an HttpOnly cookie and CSRF protection. CORS allows configured frontend origins with credentials.
 Controllers use DTOs only. Each DTO is a Java `record` in `com.autocare.dto` and has an identically named TypeScript interface in `frontend/src/types/`. **Change both or neither.**
 
 ## 1. Conventions
@@ -26,9 +26,27 @@ Controllers use DTOs only. Each DTO is a Java `record` in `com.autocare.dto` and
 }
 ```
 
-`fieldErrors` is present only for `400` validation failures. Codes: `VALIDATION_FAILED` (400), `NOT_FOUND` (404), `DUPLICATE_RESOURCE` (409), `INSUFFICIENT_STOCK` (409), `INVALID_STATE_TRANSITION` (409), `INVALID_DISCOUNT` (422), `BUSINESS_RULE_VIOLATION` (422), `FK_CONSTRAINT` (409), `INTERNAL_ERROR` (500). A single `@RestControllerAdvice` maps domain exceptions to these.
+`fieldErrors` is present only for `400` validation failures. Codes: `VALIDATION_FAILED` (400), `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404), `DUPLICATE_RESOURCE` (409), `INSUFFICIENT_STOCK` (409), `INVALID_STATE_TRANSITION` (409), `INVALID_DISCOUNT` (422), `BUSINESS_RULE_VIOLATION` (422), `FK_CONSTRAINT` (409), `INTERNAL_ERROR` (500). A single `@RestControllerAdvice` maps domain exceptions to these.
 
 ## 3. Endpoints
+
+### Authentication & staff accounts
+
+| Method | Path | Body → Response | Notes |
+|---|---|---|---|
+| GET | `/auth/csrf` | → `{ "token": "..." }` | Obtain a CSRF token before login or other state-changing requests |
+| POST | `/auth/login` | `{ "email", "password" }` → `AuthResponse` | Creates an employee session; invalid credentials return 401 |
+| GET | `/auth/me` | → `AuthResponse` | Current employee and role |
+| POST | `/auth/logout` | → 204 | Invalidates the employee session |
+| POST | `/auth/change-password` | `{ "currentPassword", "newPassword" }` → 204 | Signed-in employee changes their own password (new one 12–72 characters). Wrong current password or reusing it → 422; validation 400; not signed in 401. The session stays signed in |
+| GET | `/auth/setup-status` | → `{ "setupRequired": boolean }` | Public. `true` on a fresh installation where no administrator (MANAGER) login exists |
+| POST | `/auth/setup-admin` | `FirstAdminRequest` → 201 `EmployeeResponse` | Public (CSRF required). First-run setup: creates the first MANAGER and its login with no approval. 409 once any administrator login exists; validation 400. Does not create a session |
+| POST | `/auth/register-admin` | `RegisterAdminRequest` → 201 `EmployeeResponse` | Public (CSRF required). Creates a MANAGER and its login in one transaction. Must include `approverEmail`/`approverPassword` of an existing manager: invalid credentials 401, non-manager approver 403, duplicate email 409, validation 400. Does not create a session |
+| POST | `/employees/{id}/account` | `{ "password" }` → 204 | Manager-only; provisions a 12–72 character password for an existing employee |
+
+Employee accounts are linked to employees, and their role comes from the employee record. Open public registration is disabled; new administrators can be created from the login page only with an existing manager's approval (`/auth/register-admin`). `RegisterAdminRequest`: `{ approverEmail, approverPassword, name, phone, email, password (12–72), baseSalary, monthlyBonus? }`. On a fresh installation the first administrator is created through `/auth/setup-admin` (`FirstAdminRequest` = the same fields without the approver ones). The development profile bootstraps the seeded manager account; non-development deployments must provision the initial manager through an explicitly configured bootstrap process.
+
+**Access levels.** Every signed-in employee (including `MECHANIC`) may call: `GET /auth/me`, `POST /auth/logout`, `POST /auth/change-password`, `GET /customers`, `GET /customers/{id}`, `GET /customers/{id}/vehicles`, `GET /vehicles/{plate}`, `GET /vehicle-types`, `GET /inventory/**`, `GET /invoices` (list only, to pick an open invoice), `POST /invoices/{invoiceId}/tasks`, `GET /tasks`, `GET /tasks/{id}`, `POST /tasks/{id}/start|complete|parts|labor`, `PATCH /tasks/{id}/diagnostics`. Every other endpoint (employees, invoice details/receipts/discounts/tax/issue/settle, invoice creation, service history, customer/vehicle/inventory writes, overtime) is `MANAGER`-only and returns 403 `FORBIDDEN` to other staff.
 
 ### Module 1 — Customers & Vehicles
 

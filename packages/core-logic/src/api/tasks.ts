@@ -1,4 +1,4 @@
-import { request } from './client';
+import { buildQuery, request } from './client';
 import type { ITask, ITaskRequest, ITaskPartRequest } from '../types';
 
 export const tasksApi = {
@@ -10,10 +10,7 @@ export const tasksApi = {
   },
 
   list: (status?: string, mechanicId?: string): Promise<ITask[]> => {
-    const params = new URLSearchParams();
-    if (status) params.set('status', status);
-    if (mechanicId) params.set('mechanicId', mechanicId);
-    const qs = params.toString() ? `?${params.toString()}` : '';
+    const qs = buildQuery({ status, mechanicId });
     return request<ITask[]>(`/tasks${qs}`);
   },
 

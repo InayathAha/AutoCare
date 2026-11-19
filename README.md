@@ -9,48 +9,23 @@ Built for the **Object-Oriented Programming (OOP)** module to showcase core OOP 
 ## Tech Stack
 
 - **Backend:** Java 21, Spring Boot 3.3.5, Maven, Spring Data JPA (Hibernate), Flyway
-- **Database:** Supabase (Managed PostgreSQL 17) via JDBC only (No Supabase client SDK, No PostgREST)
+- **Database:** locally installed MySQL 8.4 via JDBC
 - **Frontend:** React 19, TypeScript (strict mode), Vite, Modern Responsive CSS
-- **Testing:** JUnit 5, AssertJ, Mockito, Testcontainers PostgreSQL
+- **Testing:** JUnit 5, AssertJ, Mockito
 
 ---
 
-## Database Connection & Supabase Pooler Configuration
+## Set Up MySQL
 
-All database access from AutoCare goes through the Java backend using PostgreSQL JDBC.
+Install and start MySQL Server 8.4, then connect to MySQL as an administrator and create the application database and user:
 
-### Environment Variables
-
-Copy `.env.example` to `.env` in the root directory (never commit `.env`):
-
-```bash
-DB_URL=jdbc:postgresql://<host>:5432/postgres?sslmode=require
-DB_USERNAME=postgres.<project-ref>
-DB_PASSWORD=<your-db-password>
+```sql
+CREATE DATABASE autocare CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE USER 'autocare'@'localhost' IDENTIFIED BY 'autocare';
+GRANT ALL PRIVILEGES ON autocare.* TO 'autocare'@'localhost';
 ```
 
-### Connection Pooler Guidance
-
-1. **Session Pooler (Port 5432 - Recommended):**
-   - URL: `jdbc:postgresql://<db-host>:5432/postgres?sslmode=require`
-   - Keeps persistent backend sessions. Recommended for standard Spring Boot operation with HikariCP.
-   
-2. **Transaction Pooler (Port 6543):**
-   - URL: `jdbc:postgresql://<db-host>:6543/postgres?sslmode=require&prepareThreshold=0`
-   - If using port 6543, PostgreSQL server-side prepared statements must be disabled by appending `prepareThreshold=0` to prevent statement cache conflicts.
-
-### Database Hardening & Row Level Security (RLS)
-
-AutoCare enables PostgreSQL Row Level Security (RLS) on all 7 application tables:
-- `customers`
-- `vehicles`
-- `employees`
-- `inventory_items`
-- `invoices`
-- `service_tasks`
-- `task_used_parts`
-
-Because no public policies (`anon` or `authenticated`) are defined, direct HTTP calls to Supabase PostgREST endpoints return zero records. All operations must proceed securely through the authenticated Spring Boot backend connection.
+The backend connects directly to MySQL at `localhost:3306`. Flyway creates the tables automatically. To use different credentials, edit `.env.example` as a reference and set the matching `MYSQL_URL`, `MYSQL_USERNAME`, and `MYSQL_PASSWORD` environment variables. Spring Boot does not load `.env` files automatically.
 
 ---
 
@@ -70,91 +45,65 @@ Because no public policies (`anon` or `authenticated`) are defined, direct HTTP 
 ```bash
 cd backend
 
-# Run all automated tests
-mvn clean test
+# Run unit and configured-database integration tests
+mvn verify
 
-# Run backend with production schema
-mvn spring-boot:run
+# Run backend with dev seed data from a PowerShell shell with MySQL credentials set
 
-# Or run backend with dev seed data (recommended for demo)
-mvn spring-boot:run -Dspring-boot.run.profiles=dev
+mvn spring-boot:run "-Dspring-boot.run.profiles=dev"
 ```
+Set the database and development bootstrap credentials in PowerShell before running Maven. The bootstrap email must belong to a Manager in the dev seed data:
+
+```powershell
+$env:MYSQL_URL = "jdbc:mysql://localhost:3306/autocare?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+$env:MYSQL_USERNAME = "autocare"
+$env:MYSQL_PASSWORD = "autocare"
+$env:AUTOCARE_BOOTSTRAP_MANAGER_EMAIL = "fiona.clark@garage.com"
+$env:AUTOCARE_BOOTSTRAP_MANAGER_PASSWORD = "choose-a-local-password"
+```
+
 The backend REST API will be available at `http://localhost:8080/api/v1`.
 
-### 2. Frontend (React + TypeScript + Vite)
-```bash
-cd frontend
+### 2. Frontend (npm workspaces monorepo)
+The clients live under `packages/` so the shared logic is written once:
 
-# Install dependencies
+```
+packages/
+├── core-logic/       # @autocare/core-logic: shared TS types (mirror the DTOs), API client + endpoints, access levels and session helpers
+├── desktop-windows/  # @autocare/desktop-windows: React + Vite + Tauri app (imports everything from core-logic)
+└── mobile-android/   # @autocare/mobile-android: React Native (Expo Router) Android app, see packages/mobile-android/README.md
+```
+
+Run everything from the repository root:
+
+```bash
+# Install all workspaces (one root package-lock.json)
 npm install
 
-# Run Vite development server
-npm run dev
+# Run the desktop UI in the browser (Vite dev server)
+npm run desktop:dev
 
-# Run TypeScript compilation and production build
-npm run build
+# Production web build
+npm run desktop:build
 
-# Run code linter
-npm run lint
+# Windows installer (Tauri; also bundles the backend jar, Java runtime and MySQL)
+npm run desktop:tauri
+
+# Type-check the shared package
+npm run typecheck:core
+
+# Android app: Metro dev server / type-check (EAS builds: see packages/mobile-android/README.md)
+npm run mobile:start
+npm run typecheck:mobile
 ```
-The frontend UI will be available at `http://localhost:5173`.
+
+Each app calls `configureApi({ baseUrl })` from `@autocare/core-logic` once at startup. The desktop app picks the URL in `packages/desktop-windows/src/config/apiBaseUrl.ts`.
 
 ---
 
-## Deployment Guide (Cloud & Containers)
+## Hosting
 
-AutoCare is designed to be deployed across modern cloud platforms with zero secret leakage and full environment variable decoupling.
-
-### Required Environment Variables
-
-#### 1. Backend (`backend/` or Container Environment)
-| Variable | Description | Example / Default |
-|---|---|---|
-| `DB_URL` | PostgreSQL JDBC connection URL | `jdbc:postgresql://<host>:5432/postgres?sslmode=require` |
-| `DB_USERNAME` | Supabase / PostgreSQL username | `postgres.<project-ref>` |
-| `DB_PASSWORD` | PostgreSQL database password | `<your-db-password>` |
-| `PORT` | Dynamic HTTP server port (Render/Railway injects this) | `8080` (default) |
-| `CORS_ALLOWED_ORIGINS` | Comma-separated list of allowed frontend origins | `http://localhost:5173,https://autocare-frontend.vercel.app` |
-
-#### 2. Frontend (`frontend/` or Vercel Environment)
-| Variable | Description | Example / Default |
-|---|---|---|
-| `VITE_API_BASE_URL` | Full URL to the backend REST API base (must include `/api/v1`) | `http://localhost:8080/api/v1` (local default)<br>`https://autocare-backend.onrender.com/api/v1` (production) |
-
----
-
-### Deploying Backend to Render or Railway
-
-The backend includes a production-ready, multi-stage [`backend/Dockerfile`](backend/Dockerfile):
-
-1. **Render (Web Service):**
-   - **Environment:** Docker
-   - **Root Directory:** `backend`
-   - **Environment Variables:** Set `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, and `CORS_ALLOWED_ORIGINS` (your Vercel frontend URL).
-   - Render automatically sets `PORT=10000`, which Spring Boot binds to dynamically.
-   - **Health Check Path:** `/actuator/health`
-
-2. **Railway:**
-   - Create a new project pointing to the repository.
-   - In Settings, set **Root Directory** to `backend`.
-   - Add the required environment variables (`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `CORS_ALLOWED_ORIGINS`). Railway injects `PORT`.
-
----
-
-### Deploying Frontend to Vercel
-
-1. Import the repository in **Vercel**.
-2. Set **Root Directory** to `frontend`.
-3. Framework Preset: **Vite**.
-4. Under **Environment Variables**, add:
-   - **Key:** `VITE_API_BASE_URL`
-   - **Value:** `https://<your-backend-app>.onrender.com/api/v1` (points directly to your deployed backend API root).
-5. Deploy.
-6. Copy your deployed Vercel domain (e.g., `https://autocare-app.vercel.app`) and append it to `CORS_ALLOWED_ORIGINS` on your backend service.
-
-> [!IMPORTANT]
-> If `VITE_API_BASE_URL` is omitted on Vercel, the client will fall back to local dev or log clear error diagnostics:
-> `HTTP error 404 from <URL> (non-JSON response)`, highlighting the missing API endpoint immediately.
+The project is configured for local hosting with a directly connected MySQL server.
 
 ---
 
@@ -177,7 +126,6 @@ The AutoCare domain model strictly demonstrates core Object-Oriented Programming
 
 Follow this exact workflow during presentation and oral defence:
 
-1. **System Launch:** Start backend (`mvn spring-boot:run -Dspring-boot.run.profiles=dev`) and frontend (`npm run dev`). Open `http://localhost:5173`. Show Dashboard metrics (Active Tasks, Low Stock items, Unpaid Invoices).
 2. **Dynamic Polymorphism (Vehicle Registration):**
    - Navigate to **"Customers & Vehicles"**. Register customer `"John Doe"`.
    - Register a vehicle under John Doe: Type **CAR** (`WP-CAB-1234`).
@@ -209,5 +157,5 @@ Follow this exact workflow during presentation and oral defence:
 - **Architecture Decisions Log:** [`docs/DECISIONS.md`](docs/DECISIONS.md).
 - **Automated Verification Suite:**
   - 5 End-to-End Scenarios: [`EndToEndScenariosTest.java`](backend/src/test/java/com/autocare/EndToEndScenariosTest.java)
-  - Persistence & RLS Checks: [`RepositoryIntegrationTest.java`](backend/src/test/java/com/autocare/repository/RepositoryIntegrationTest.java)
+  - Persistence & MySQL Checks: [`RepositoryIntegrationTest.java`](backend/src/test/java/com/autocare/repository/RepositoryIntegrationTest.java)
   - Unit Tests: 28 test classes across domain, services, and controllers with 100% pass rate.

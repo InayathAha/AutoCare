@@ -1,6 +1,6 @@
 # 04 — API Contract (REST + DTOs + TypeScript)
 
-Base URL: `/api/v1`. JSON, camelCase. No authentication (out of scope). CORS allows the Vite dev origin (`http://localhost:5173`).
+Base URL: `/api/v1`. JSON, camelCase. Staff APIs require an authenticated employee session. Login sessions use an HttpOnly cookie and CSRF protection. CORS allows configured frontend origins with credentials.
 Controllers use DTOs only. Each DTO is a Java `record` in `com.autocare.dto` and has an identically named TypeScript interface in `frontend/src/types/`. **Change both or neither.**
 
 ## 1. Conventions
@@ -26,9 +26,21 @@ Controllers use DTOs only. Each DTO is a Java `record` in `com.autocare.dto` and
 }
 ```
 
-`fieldErrors` is present only for `400` validation failures. Codes: `VALIDATION_FAILED` (400), `NOT_FOUND` (404), `DUPLICATE_RESOURCE` (409), `INSUFFICIENT_STOCK` (409), `INVALID_STATE_TRANSITION` (409), `INVALID_DISCOUNT` (422), `BUSINESS_RULE_VIOLATION` (422), `FK_CONSTRAINT` (409), `INTERNAL_ERROR` (500). A single `@RestControllerAdvice` maps domain exceptions to these.
+`fieldErrors` is present only for `400` validation failures. Codes: `VALIDATION_FAILED` (400), `UNAUTHENTICATED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404), `DUPLICATE_RESOURCE` (409), `INSUFFICIENT_STOCK` (409), `INVALID_STATE_TRANSITION` (409), `INVALID_DISCOUNT` (422), `BUSINESS_RULE_VIOLATION` (422), `FK_CONSTRAINT` (409), `INTERNAL_ERROR` (500). A single `@RestControllerAdvice` maps domain exceptions to these.
 
 ## 3. Endpoints
+
+### Authentication & staff accounts
+
+| Method | Path | Body → Response | Notes |
+|---|---|---|---|
+| GET | `/auth/csrf` | → `{ "token": "..." }` | Obtain a CSRF token before login or other state-changing requests |
+| POST | `/auth/login` | `{ "email", "password" }` → `AuthResponse` | Creates an employee session; invalid credentials return 401 |
+| GET | `/auth/me` | → `AuthResponse` | Current employee and role |
+| POST | `/auth/logout` | → 204 | Invalidates the employee session |
+| POST | `/employees/{id}/account` | `{ "password" }` → 204 | Manager-only; provisions a 12–72 character password for an existing employee |
+
+Employee accounts are linked to employees, and their role comes from the employee record. Public registration is disabled. The development profile bootstraps the seeded manager account; non-development deployments must provision the initial manager through a controlled operator process.
 
 ### Module 1 — Customers & Vehicles
 

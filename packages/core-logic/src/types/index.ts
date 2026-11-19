@@ -5,6 +5,13 @@ export type EmployeeType = 'MECHANIC' | 'MANAGER';
 export type TaskStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED';
 export type InvoiceStatus = 'OPEN' | 'ISSUED' | 'PAID';
 
+export interface IAuthUser {
+  employeeId: string;
+  name: string;
+  email: string;
+  role: EmployeeType;
+}
+
 export interface ICustomerRequest {
   name: string;
   phone: string;
@@ -52,6 +59,35 @@ export interface IEmployeeRequest {
   specialization?: string | null;    // MECHANIC
   hourlyRate?: number | null;        // MECHANIC
   monthlyBonus?: number | null;      // MANAGER
+}
+
+export interface ICreateAccountRequest {
+  password: string;
+}
+
+/** Login-page admin signup; an existing manager approves with their own credentials. */
+export interface IRegisterAdminRequest {
+  approverEmail: string;
+  approverPassword: string;
+  name: string;
+  phone: string;
+  email: string;
+  password: string;
+  baseSalary: number;
+  monthlyBonus?: number | null;
+}
+
+/** First-run setup on a fresh installation: no approval needed. */
+export type IFirstAdminRequest = Omit<IRegisterAdminRequest, 'approverEmail' | 'approverPassword'>;
+
+/** Signed-in employee changes their own password. */
+export interface IChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export interface ISetupStatus {
+  setupRequired: boolean;
 }
 
 export interface IEmployee {

@@ -1,12 +1,9 @@
-import { request } from './client';
-import type { IEmployee, IEmployeeRequest } from '../types';
+import { buildQuery, request } from './client';
+import type { ICreateAccountRequest, IEmployee, IEmployeeRequest } from '../types';
 
 export const employeesApi = {
   list: (role?: string, specialization?: string): Promise<IEmployee[]> => {
-    const params = new URLSearchParams();
-    if (role) params.set('role', role);
-    if (specialization) params.set('specialization', specialization);
-    const qs = params.toString() ? `?${params.toString()}` : '';
+    const qs = buildQuery({ role, specialization });
     return request<IEmployee[]>(`/employees${qs}`);
   },
 
@@ -32,6 +29,13 @@ export const employeesApi = {
     return request<IEmployee>(`/mechanics/${mechanicId}/overtime`, {
       method: 'POST',
       body: JSON.stringify({ hours }),
+    });
+  },
+
+  provisionAccount: (employeeId: string, data: ICreateAccountRequest): Promise<void> => {
+    return request<void>(`/employees/${employeeId}/account`, {
+      method: 'POST',
+      body: JSON.stringify(data),
     });
   },
 };
