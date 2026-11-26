@@ -72,7 +72,7 @@ class DevSeedProfileTest {
             // Employees (2 Mechanics with different specializations, 1 Manager)
             assertThat(sql).contains("Dave Miller").contains("'MECHANIC'").contains("'Engine'");
             assertThat(sql).contains("Edward White").contains("'MECHANIC'").contains("'Brakes & Suspension'");
-            assertThat(sql).contains("Fiona Clark").contains("'MANAGER'");
+            assertThat(sql).contains("Inayath Ahamed").contains("'MANAGER'");
 
             // 8 Inventory items (with 2 low-stock)
             assertThat(sql).contains("OIL-5W30");

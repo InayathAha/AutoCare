@@ -300,13 +300,72 @@ public class ServiceTask implements Persistable<String> {
 
         if (existingPart.isPresent()) {
             existingPart.get().addQuantity(qty);
+            existingPart.get().approve();
         } else {
             TaskUsedPart newPart = new TaskUsedPart(this, item, qty, item.getUnitPrice());
+            newPart.approve();
             usedParts.add(newPart);
         }
 
         recalculatePartsCost();
         calculateTaskCost();
+    }
+
+    /**
+     * Requests a consumable part for this task without deducting stock yet.
+     * The part remains in PENDING state until an Inventory Manager approves or rejects it.
+     */
+    public TaskUsedPart requestUsedPart(InventoryItem item, int qty) {
+        assertNotCompleted();
+        if (item == null) {
+            throw new IllegalArgumentException("Inventory item cannot be null");
+        }
+        if (qty <= 0) {
+            throw new IllegalArgumentException("Quantity must be strictly positive");
+        }
+        TaskUsedPart newPart = new TaskUsedPart(this, item, qty, item.getUnitPrice());
+        usedParts.add(newPart);
+        return newPart;
+    }
+
+    /**
+     * Approves a PENDING part request, deducting stock from inventory and updating task costs.
+     */
+    public void approveUsedPart(Long usedPartId) {
+        assertNotCompleted();
+        TaskUsedPart part = usedParts.stream()
+                .filter(p -> Objects.equals(p.getUsedPartId(), usedPartId))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Part request not found on task: " + usedPartId));
+        if (!part.isPending()) {
+            throw new BusinessRuleViolationException("Part request is not pending approval: " + usedPartId);
+        }
+        InventoryItem item = part.getItem();
+        boolean deducted = item.deductStock(part.getQuantity());
+        if (!deducted) {
+            throw new InsufficientStockException(
+                    "Insufficient stock for part " + item.getPartCode() +
+                            ": requested " + part.getQuantity() + ", available " + item.getStockQuantity()
+            );
+        }
+        part.approve();
+        recalculatePartsCost();
+        calculateTaskCost();
+    }
+
+    /**
+     * Rejects a PENDING part request without deducting stock or affecting task costs.
+     */
+    public void rejectUsedPart(Long usedPartId) {
+        assertNotCompleted();
+        TaskUsedPart part = usedParts.stream()
+                .filter(p -> Objects.equals(p.getUsedPartId(), usedPartId))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Part request not found on task: " + usedPartId));
+        if (!part.isPending()) {
+            throw new BusinessRuleViolationException("Part request is not pending approval: " + usedPartId);
+        }
+        part.reject();
     }
 
     /**
@@ -359,7 +418,9 @@ public class ServiceTask implements Persistable<String> {
     private void recalculatePartsCost() {
         BigDecimal sum = BigDecimal.ZERO;
         for (TaskUsedPart part : usedParts) {
-            sum = sum.add(part.getSubtotalBigDecimal());
+            if (part.isApproved()) {
+                sum = sum.add(part.getSubtotalBigDecimal());
+            }
         }
         this.partsCost = sum.setScale(2, RoundingMode.HALF_UP);
     }

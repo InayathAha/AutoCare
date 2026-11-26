@@ -45,11 +45,13 @@ public class TaskMapper {
             return null;
         }
         return new UsedPartResponse(
+                part.getUsedPartId(),
                 part.getItem() != null ? part.getItem().getPartCode() : null,
                 part.getItem() != null ? part.getItem().getPartName() : null,
                 part.getQuantity(),
                 part.getUnitPrice(),
-                part.getSubtotal()
+                part.getSubtotal(),
+                part.getApprovalStatus() != null ? part.getApprovalStatus().name() : "PENDING"
         );
     }
 }

@@ -35,15 +35,11 @@ public class SecurityConfig {
      * billing details (invoice detail, receipts, service history) and anything not listed here stay
      * administrator-only because the filter chain denies by default.
      */
-    static final String[] STAFF_READABLE = {
-            "/api/v1/customers", "/api/v1/customers/*", "/api/v1/customers/*/vehicles",
+    static final String[] MECHANIC_READABLE = {
             "/api/v1/vehicles/*",
             "/api/v1/vehicle-types", "/api/v1/vehicle-types/**",
             "/api/v1/inventory", "/api/v1/inventory/**",
             "/api/v1/tasks", "/api/v1/tasks/*",
-            // Invoice list only, so staff can choose an open invoice when creating a task.
-            // Invoice details, receipts and service history stay administrator-only.
-            "/api/v1/invoices",
     };
 
     @Bean
@@ -67,15 +63,21 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/auth/csrf", "/api/v1/auth/login", "/api/v1/auth/register-admin",
                                 "/api/v1/auth/setup-status", "/api/v1/auth/setup-admin").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
-                        // Staff access (any signed-in employee, e.g. a MECHANIC): own session,
-                        // read-only workshop data, and working on service tasks.
+                        // Own session for any signed-in employee
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/me").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout", "/api/v1/auth/change-password").authenticated()
-                        .requestMatchers(HttpMethod.GET, STAFF_READABLE).authenticated()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/invoices/*/tasks", "/api/v1/tasks/*/start", "/api/v1/tasks/*/complete",
-                                "/api/v1/tasks/*/parts", "/api/v1/tasks/*/labor").authenticated()
-                        .requestMatchers(HttpMethod.PATCH, "/api/v1/tasks/*/diagnostics").authenticated()
-                        // Everything else (staff, billing, stock changes, customer records) is administrator-only.
+                        // Inventory Manager: manages inventory and approves/rejects task part requests
+                        .requestMatchers(HttpMethod.GET, "/api/v1/inventory", "/api/v1/inventory/**").hasAnyRole("MANAGER", "INVENTORY_MANAGER", "MECHANIC")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/inventory", "/api/v1/inventory/*/restock").hasAnyRole("MANAGER", "INVENTORY_MANAGER")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/inventory/*").hasAnyRole("MANAGER", "INVENTORY_MANAGER")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/tasks/*/parts/*/approve", "/api/v1/tasks/*/parts/*/reject").hasAnyRole("MANAGER", "INVENTORY_MANAGER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/tasks", "/api/v1/tasks/*").hasAnyRole("MANAGER", "MECHANIC", "INVENTORY_MANAGER")
+                        // Mechanic: vehicle details (no customers) and working on assigned tasks (cannot assign tasks)
+                        .requestMatchers(HttpMethod.GET, MECHANIC_READABLE).hasAnyRole("MANAGER", "MECHANIC")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/tasks/*/start", "/api/v1/tasks/*/complete",
+                                "/api/v1/tasks/*/parts", "/api/v1/tasks/*/labor").hasAnyRole("MANAGER", "MECHANIC")
+                        .requestMatchers(HttpMethod.PATCH, "/api/v1/tasks/*/diagnostics").hasAnyRole("MANAGER", "MECHANIC")
+                        // Everything else (task assignment, customers, billing, staff) is administrator-only (MANAGER).
                         .anyRequest().hasRole("MANAGER"))
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint((request, response, exception) ->

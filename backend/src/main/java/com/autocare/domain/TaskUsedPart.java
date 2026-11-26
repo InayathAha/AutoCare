@@ -47,6 +47,10 @@ public class TaskUsedPart {
     @Column(name = "attached_at", nullable = false, updatable = false)
     private Instant attachedAt = Instant.now();
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "approval_status", length = 20, nullable = false)
+    private PartApprovalStatus approvalStatus = PartApprovalStatus.PENDING;
+
     /**
      * Protected no-arg constructor required by JPA.
      */
@@ -113,6 +117,26 @@ public class TaskUsedPart {
 
     public Instant getAttachedAt() {
         return attachedAt;
+    }
+
+    public PartApprovalStatus getApprovalStatus() {
+        return approvalStatus;
+    }
+
+    public boolean isApproved() {
+        return approvalStatus == PartApprovalStatus.APPROVED;
+    }
+
+    public boolean isPending() {
+        return approvalStatus == PartApprovalStatus.PENDING;
+    }
+
+    void approve() {
+        this.approvalStatus = PartApprovalStatus.APPROVED;
+    }
+
+    void reject() {
+        this.approvalStatus = PartApprovalStatus.REJECTED;
     }
 
     /**

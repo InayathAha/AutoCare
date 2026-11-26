@@ -5,10 +5,12 @@ package com.autocare.dto;
  * unitPrice captures the snapshot price at consumption time.
  */
 public record UsedPartResponse(
+        Long usedPartId,
         String partCode,
         String partName,
         int quantity,
         double unitPrice,
-        double subtotal
+        double subtotal,
+        String approvalStatus
 ) {
 }

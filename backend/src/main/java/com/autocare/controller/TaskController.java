@@ -73,6 +73,18 @@ public class TaskController {
         return ResponseEntity.ok(taskService.addPart(id, req));
     }
 
+    @PostMapping("/tasks/{id}/parts/{usedPartId}/approve")
+    public ResponseEntity<TaskResponse> approvePart(@PathVariable("id") String id,
+                                                    @PathVariable("usedPartId") Long usedPartId) {
+        return ResponseEntity.ok(taskService.approvePart(id, usedPartId));
+    }
+
+    @PostMapping("/tasks/{id}/parts/{usedPartId}/reject")
+    public ResponseEntity<TaskResponse> rejectPart(@PathVariable("id") String id,
+                                                   @PathVariable("usedPartId") Long usedPartId) {
+        return ResponseEntity.ok(taskService.rejectPart(id, usedPartId));
+    }
+
     @PostMapping("/tasks/{id}/labor")
     public ResponseEntity<TaskResponse> recordLabor(@PathVariable("id") String id,
                                                     @Valid @RequestBody LaborRequest req) {

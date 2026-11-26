@@ -97,8 +97,23 @@ public class TaskService {
                 .or(() -> inventoryItemRepository.findById(code))
                 .orElseThrow(() -> new ResourceNotFoundException("Inventory item not found: " + code));
 
-        // Enforces stock availability, decrements inventory stock, and attaches used part snapshot
-        task.addUsedPart(item, req.quantity());
+        // Requests the part in PENDING state; Inventory Manager must approve before stock is deducted
+        task.requestUsedPart(item, req.quantity());
+        return taskMapper.toResponse(task);
+    }
+
+    public TaskResponse approvePart(String taskId, Long usedPartId) {
+        ServiceTask task = findTaskOrThrow(taskId);
+        task.approveUsedPart(usedPartId);
+        if (task.getInvoice() != null) {
+            task.getInvoice().calculateSubtotal();
+        }
+        return taskMapper.toResponse(task);
+    }
+
+    public TaskResponse rejectPart(String taskId, Long usedPartId) {
+        ServiceTask task = findTaskOrThrow(taskId);
+        task.rejectUsedPart(usedPartId);
         return taskMapper.toResponse(task);
     }
 

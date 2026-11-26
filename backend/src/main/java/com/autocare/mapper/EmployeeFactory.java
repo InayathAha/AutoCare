@@ -51,7 +51,9 @@ public class EmployeeFactory {
                 double bonus = request.monthlyBonus() != null ? request.monthlyBonus() : 0.0;
                 yield new Manager(id, request.name(), request.phone(), request.email(), request.baseSalary(), bonus);
             }
-            default -> throw new BusinessRuleViolationException("Unsupported employee type: " + request.type() + ". Must be MECHANIC or MANAGER.");
+            case "INVENTORY_MANAGER" -> new InventoryManager(
+                    id, request.name(), request.phone(), request.email(), request.baseSalary());
+            default -> throw new BusinessRuleViolationException("Unsupported employee type: " + request.type() + ". Must be MECHANIC, MANAGER, or INVENTORY_MANAGER.");
         };
     }
 }

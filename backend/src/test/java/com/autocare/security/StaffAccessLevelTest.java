@@ -68,9 +68,9 @@ class StaffAccessLevelTest {
     // ---- What a mechanic CAN do ----
 
     @Test
-    void mechanicCanReadTasksCustomersAndInventory() throws Exception {
+    void mechanicCanReadTasksVehiclesAndInventory() throws Exception {
         mockMvc.perform(get("/api/v1/tasks").with(MECHANIC)).andExpect(status().isOk());
-        mockMvc.perform(get("/api/v1/customers").with(MECHANIC)).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/vehicles/CAB-1001").with(MECHANIC)).andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/inventory").with(MECHANIC)).andExpect(status().isOk());
     }
 
@@ -86,17 +86,12 @@ class StaffAccessLevelTest {
     }
 
     @Test
-    void mechanicCanCreateATaskOnAnOpenInvoice() throws Exception {
-        TaskResponse created = mock(TaskResponse.class);
-        when(created.taskId()).thenReturn("t-new");
-        when(taskService.create(eq("i1"), any())).thenReturn(created);
-
-        mockMvc.perform(get("/api/v1/invoices").with(MECHANIC)).andExpect(status().isOk());
+    void mechanicCannotReadInvoicesOrCreateTasks() throws Exception {
+        mockMvc.perform(get("/api/v1/invoices").with(MECHANIC)).andExpect(status().isForbidden());
         mockMvc.perform(post("/api/v1/invoices/i1/tasks").with(MECHANIC).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"description\":\"Brake check\",\"assignedMechanicId\":\"m1\"}"))
-                .andExpect(status().isCreated());
-
+                .andExpect(status().isForbidden());
     }
 
     @Test

@@ -155,7 +155,7 @@ class TaskServiceTest {
     }
 
     @Test
-    @DisplayName("addPart() deducts stock and attaches used part snapshot")
+    @DisplayName("addPart() creates PENDING part request without deducting stock until approved")
     void addPart_success() {
         Mechanic mechanic = new Mechanic("m1", "Bob", "0772222222", "bob@test.com", 1000.0, "Engine", 15.0);
         ServiceTask task = new ServiceTask("t1", "Oil Service", mechanic);
@@ -167,15 +167,16 @@ class TaskServiceTest {
         TaskPartRequest req = new TaskPartRequest("OIL-5W30", 3);
         TaskResponse response = taskService.addPart("t1", req);
 
-        assertThat(item.getStockQuantity()).isEqualTo(17);
-        assertThat(task.getPartsCost()).isEqualTo(24.00); // 3 * 8.00
+        assertThat(item.getStockQuantity()).isEqualTo(20);
+        assertThat(task.getPartsCost()).isEqualTo(0.0);
         assertThat(task.getUsedParts()).hasSize(1);
-        assertThat(response.partsCost()).isEqualTo(24.00);
+        assertThat(task.getUsedParts().get(0).getApprovalStatus()).isEqualTo(PartApprovalStatus.PENDING);
         assertThat(response.usedParts()).hasSize(1);
+        assertThat(response.usedParts().get(0).approvalStatus()).isEqualTo("PENDING");
     }
 
     @Test
-    @DisplayName("addPart() throws InsufficientStockException when quantity exceeds stock")
+    @DisplayName("approvePart() throws InsufficientStockException when quantity exceeds stock")
     void addPart_insufficientStock_throws() {
         Mechanic mechanic = new Mechanic("m1", "Bob", "0772222222", "bob@test.com", 1000.0, "Engine", 15.0);
         ServiceTask task = new ServiceTask("t1", "Oil Service", mechanic);
@@ -185,7 +186,8 @@ class TaskServiceTest {
         when(inventoryItemRepository.findByPartCodeForUpdate("OIL-5W30")).thenReturn(Optional.of(item));
 
         TaskPartRequest req = new TaskPartRequest("OIL-5W30", 5);
-        assertThatThrownBy(() -> taskService.addPart("t1", req))
+        taskService.addPart("t1", req);
+        assertThatThrownBy(() -> taskService.approvePart("t1", null))
                 .isInstanceOf(InsufficientStockException.class);
 
         assertThat(item.getStockQuantity()).isEqualTo(2); // unchanged
