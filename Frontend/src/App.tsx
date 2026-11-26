@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   api,
   type AuthUser,
@@ -10,61 +10,54 @@ import {
   type TaskDto,
 } from './api';
 
-const japanese: Record<string, string> = {
-  Dashboard: 'ダッシュボード',
-  Customers: '顧客',
-  Employees: '従業員',
-  'Task Board': '作業',
-  Inventory: '在庫',
-  Invoices: '請求書',
-  Receipt: '領収書',
-  Login: 'ログイン',
-  'Create Admin': '管理者登録',
-};
+const money = (n: number) => `$${n.toFixed(2)}`;
 
 function navForRole(role: Role): string[] {
   if (role === 'MECHANIC') return ['Dashboard', 'Task Board'];
-  if (role === 'INVENTORY_MANAGER') return ['Inventory'];
-  return ['Dashboard', 'Customers', 'Employees', 'Task Board', 'Inventory', 'Invoices'];
+  if (role === 'INVENTORY_MANAGER') return ['Inventory', 'Part Approvals'];
+  return ['Dashboard', 'Customers', 'Employees', 'Task Board', 'Inventory', 'Part Approvals', 'Invoices'];
 }
 
-function Icon({ kind = 0, size = 20 }: { kind?: number; size?: number }) {
-  const paths = [
-    'M3 16a9 9 0 1 1 18 0M6 16h12M12 13l5-6M5 20h14',
-    'M16 21v-3a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v3M9.5 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8M17 3a4 4 0 0 1 0 8M21 21v-3a4 4 0 0 0-3-4',
-    'M9 3h6l1 4 4 1v7l-4 1-1 5H9l-1-5-4-1V8l4-1 1-4M9 12h6',
-    'M14 3a6 6 0 0 0-7 7L2 18l4 4 8-8a6 6 0 0 0 7-7l-4 4-4-4 4-4Z',
-    'M3 7l9-5 9 5v11l-9 4-9-4V7Zm0 0 9 5 9-5M12 12v10',
-    'M6 2h12v20l-3-2-3 2-3-2-3 2V2Zm3 5h6M9 11h6M9 15h4',
-  ];
+function Lamp({ status }: { status: string }) {
+  const color = ['PAID', 'COMPLETED', 'APPROVED', 'SYSTEM ONLINE', 'IN STOCK'].includes(status)
+    ? 'text-ok'
+    : ['IN_PROGRESS', 'MECHANIC'].includes(status)
+      ? 'text-teal'
+      : ['LOW STOCK', 'ISSUED', 'PENDING'].includes(status)
+        ? 'text-orange'
+        : ['ERROR', 'REJECTED'].includes(status)
+          ? 'text-error'
+          : 'text-secondary';
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
-      <path d={paths[kind % 6]} />
-    </svg>
+    <span className={`inline-flex items-center gap-2 whitespace-nowrap font-mono text-xs tracking-wide ${color}`}>
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current shadow-[0_0_7px_currentColor]" />
+      {status.replace('_', ' ')}
+    </span>
   );
-}
-
-function Lamp({ color = 'bg-ok' }: { color?: string }) {
-  return <span className={`inline-block h-1.5 w-1.5 shrink-0 ${color} shadow-[0_0_6px_currentColor]`} />;
 }
 
 function Button({
   children,
   onClick,
-  primary = false,
+  secondary = false,
+  disabled = false,
   type = 'button',
 }: {
   children: ReactNode;
   onClick?: () => void;
-  primary?: boolean;
+  secondary?: boolean;
+  disabled?: boolean;
   type?: 'button' | 'submit';
 }) {
   return (
     <button
       type={type}
+      disabled={disabled}
       onClick={onClick}
-      className={`min-h-11 border px-4 font-display text-base font-semibold uppercase tracking-widest flex items-center justify-center gap-2 ${
-        primary ? 'border-amber bg-amber text-[#0b0b0d] hover:bg-[#ffc344]' : 'border-line bg-raised text-ink hover:bg-[#24242b]'
+      className={`inline-flex min-h-10 items-center justify-center gap-2 border px-4 font-heading text-sm font-semibold uppercase tracking-widest transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+        secondary
+          ? 'border-line bg-panel text-cream hover:border-amber hover:text-amber'
+          : 'border-amber bg-amber text-base hover:bg-[#ffc342]'
       }`}
     >
       {children}
@@ -72,172 +65,48 @@ function Button({
   );
 }
 
-function Panel({ children, className = '' }: { children: ReactNode; className?: string }) {
+function Panel({ title, code, action, children }: { title?: string; code?: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section
-      className={`relative min-w-0 border border-line bg-panel [background-image:linear-gradient(rgba(255,176,0,0.025)_1px,transparent_1px),linear-gradient(90deg,rgba(255,176,0,0.025)_1px,transparent_1px)] [background-size:8px_8px] ${className}`}
-    >
-      <span aria-hidden="true" className="pointer-events-none absolute -left-px -top-px h-2 w-2 border-l border-t border-muted" />
-      <span aria-hidden="true" className="pointer-events-none absolute -bottom-px -right-px h-2 w-2 border-b border-r border-muted" />
-      <span aria-hidden="true" className="pointer-events-none absolute -right-px -top-px h-2.5 w-2.5 bg-base [clip-path:polygon(0_0,100%_0,100%_100%)]" />
+    <section className="relative min-w-0 border border-line bg-panel">
+      <span className="absolute -left-px -top-px h-2 w-2 border-l border-t border-secondary" />
+      <span className="absolute -bottom-px -right-px h-2 w-2 border-b border-r border-secondary" />
+      {title && (
+        <div className="flex min-h-14 items-center justify-between gap-3 border-b border-line px-5">
+          <h2 className="font-heading text-lg font-semibold uppercase tracking-widest">
+            {title} {code && <span className="ml-2 font-mono text-xs text-secondary">{code}</span>}
+          </h2>
+          {action}
+        </div>
+      )}
       {children}
     </section>
-  );
-}
-
-function Badge({ status }: { status: string }) {
-  const s = status.replace('_', ' ');
-  const color =
-    s === 'COMPLETED' || s === 'PAID' || s === 'IN STOCK' || s === 'ACTIVE'
-      ? 'text-ok'
-      : s === 'IN PROGRESS'
-        ? 'text-teal'
-        : s === 'LOW STOCK' || s === 'ISSUED'
-          ? 'text-[#ff9a50]'
-          : 'text-muted';
-  return (
-    <span className={`inline-flex items-center gap-2 whitespace-nowrap border border-current/25 bg-current/5 px-2 py-1 font-display text-xs font-semibold tracking-widest ${color}`}>
-      <span className="h-1 w-1 bg-current" />
-      {s}
-    </span>
-  );
-}
-
-function Image({ name, className = '' }: { name: string; className?: string }) {
-  const [failed, setFailed] = useState(false);
-  return failed ? (
-    <div className={`bg-panel ${className}`}>AUTOCARE / IMAGE UNAVAILABLE</div>
-  ) : (
-    <img src={`/images/${name}.jpg`} alt="Classic sports car in a workshop" className={className} onError={() => setFailed(true)} />
-  );
-}
-
-function Gauge({ value = 75, label = 'WORKSHOP CAPACITY' }: { value?: number; label?: string }) {
-  return (
-    <div className="relative mx-auto w-52 pt-2 text-center">
-      <svg viewBox="0 0 220 135" className="w-full" aria-label={`${label}: ${value}%`}>
-        <path d="M25 111a85 85 0 0 1 170 0" fill="none" stroke="#2a2a32" strokeWidth="15" />
-        <path d="M25 111a85 85 0 0 1 170 0" fill="none" stroke="#ffb000" strokeWidth="15" pathLength="100" strokeDasharray={`${value} 100`} />
-        {Array.from({ length: 21 }, (_, i) => {
-          const a = ((i * 9 - 180) * Math.PI) / 180;
-          return (
-            <line
-              key={i}
-              x1={110 + Math.cos(a) * 69}
-              y1={111 + Math.sin(a) * 69}
-              x2={110 + Math.cos(a) * (i % 5 === 0 ? 57 : 64)}
-              y2={111 + Math.sin(a) * (i % 5 === 0 ? 57 : 64)}
-              stroke="#a8a59b"
-              strokeWidth="1"
-            />
-          );
-        })}
-        <text x="110" y="108" textAnchor="middle" fill="#ffb000" fontFamily="IBM Plex Mono" fontSize="36">
-          {value}
-          <tspan fontSize="17">%</tspan>
-        </text>
-        <text x="16" y="132" fill="#a8a59b" fontSize="10" fontFamily="IBM Plex Mono">
-          0
-        </text>
-        <text x="180" y="132" fill="#a8a59b" fontSize="10" fontFamily="IBM Plex Mono">
-          100
-        </text>
-      </svg>
-      <p className="font-display text-sm tracking-[.16em] text-muted">{label}</p>
-    </div>
-  );
-}
-
-function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const old = document.activeElement as HTMLElement;
-    ref.current?.focus();
-    return () => old?.focus();
-  }, []);
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-5" onClick={close}>
-      <div
-        ref={ref}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') close();
-        }}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg border border-amber bg-panel p-6"
-      >
-        <div className="mb-6 flex items-center justify-between">
-          <h2 className="text-2xl">{title}</h2>
-          <button aria-label="Close dialog" className="h-11 w-11 border border-line text-xl" onClick={close}>
-            ×
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
   );
 }
 
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
-  const [create, setCreate] = useState(false);
-  const [loginName, setLoginName] = useState('');
-  const [loginPhone, setLoginPhone] = useState('');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
 
   const [page, setPage] = useState('Dashboard');
-  const [time, setTime] = useState(new Date());
-  const [menu, setMenu] = useState(false);
-  const [modal, setModal] = useState('');
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState('ALL');
   const [toast, setToast] = useState('');
+  const [search, setSearch] = useState('');
 
   const [customers, setCustomers] = useState<CustomerDto[]>([]);
   const [employees, setEmployees] = useState<EmployeeDto[]>([]);
   const [tasks, setTasks] = useState<TaskDto[]>([]);
   const [parts, setParts] = useState<InventoryItemDto[]>([]);
   const [invoices, setInvoices] = useState<InvoiceSummaryDto[]>([]);
-  const [selectedCustomer, setSelectedCustomer] = useState<CustomerDto | null>(null);
-  const [selectedInvoice, setSelectedInvoice] = useState<InvoiceSummaryDto | null>(null);
-  const [restockTarget, setRestockTarget] = useState<InventoryItemDto | null>(null);
 
-  // Modal form states
-  const [fName, setFName] = useState('');
-  const [fPhone, setFPhone] = useState('');
-  const [fEmail, setFEmail] = useState('');
-  const [fPass, setFPass] = useState('');
-  const [fRole, setFRole] = useState<Role>('MECHANIC');
-  const [fSalary, setFSalary] = useState('2200');
-  const [fSpec, setFSpec] = useState('General');
-  const [fDesc, setFDesc] = useState('');
-  const [fMechId, setFMechId] = useState('');
-  const [fInvId, setFInvId] = useState('');
-  const [fPartCode, setFPartCode] = useState('');
-  const [fPartName, setFPartName] = useState('');
-  const [fPrice, setFPrice] = useState('25');
-  const [fQty, setFQty] = useState('10');
-  const [fThresh, setFThresh] = useState('5');
-  const [fCustId, setFCustId] = useState('');
-  const [fPlate, setFPlate] = useState('');
-
-  useEffect(() => {
-    const id = setInterval(() => setTime(new Date()), 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  useEffect(() => {
-    if (toast) {
-      const id = setTimeout(() => setToast(''), 4000);
-      return () => clearTimeout(id);
-    }
-  }, [toast]);
+  // Quick form states
+  const [newTaskInvoiceId, setNewTaskInvoiceId] = useState('');
+  const [newTaskMechanicId, setNewTaskMechanicId] = useState('');
+  const [newTaskDesc, setNewTaskDesc] = useState('');
+  const [partTaskId, setPartTaskId] = useState('');
+  const [partCodeInput, setPartCodeInput] = useState('');
+  const [partQtyInput, setPartQtyInput] = useState('1');
 
   useEffect(() => {
     api
@@ -246,24 +115,19 @@ export default function App() {
         setUser(u);
         setPage(navForRole(u.role)[0]);
       })
-      .catch(() => {
-        api
-          .setupStatus()
-          .then((s) => setCreate(s.needsAdminSetup))
-          .catch(() => {});
-      })
+      .catch(() => setUser(null))
       .finally(() => setAuthChecked(true));
   }, []);
 
-  async function refreshAll(u: AuthUser) {
+  async function loadData(u: AuthUser) {
     try {
       if (u.role === 'MANAGER') {
         const [c, e, t, p, inv] = await Promise.all([
-          api.listCustomers().catch(() => []),
-          api.listEmployees().catch(() => []),
-          api.listTasks().catch(() => []),
-          api.listInventory().catch(() => []),
-          api.listInvoices().catch(() => []),
+          api.listCustomers(),
+          api.listEmployees(),
+          api.listTasks(),
+          api.listInventory(),
+          api.listInvoices(),
         ]);
         setCustomers(c);
         setEmployees(e);
@@ -271,42 +135,44 @@ export default function App() {
         setParts(p);
         setInvoices(inv);
       } else if (u.role === 'MECHANIC') {
-        const [t, p] = await Promise.all([api.listTasks().catch(() => []), api.listInventory().catch(() => [])]);
+        const [t, p] = await Promise.all([api.listTasks(), api.listInventory()]);
         setTasks(t);
         setParts(p);
-      } else {
-        const p = await api.listInventory().catch(() => []);
+      } else if (u.role === 'INVENTORY_MANAGER') {
+        const [t, p] = await Promise.all([api.listTasks(), api.listInventory()]);
+        setTasks(t);
         setParts(p);
       }
-    } catch {
-      setToast('Failed to load workshop data');
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Failed to load data');
     }
   }
 
   useEffect(() => {
-    if (user) refreshAll(user);
+    if (user) loadData(user);
   }, [user]);
 
-  async function handleAuth(e: React.FormEvent) {
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 4500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setLoginError('');
     try {
-      const u = create
-        ? await api.setupAdmin({ name: loginName, email: loginEmail, phone: loginPhone, password: loginPassword })
-        : await api.login(loginEmail, loginPassword);
-      setCreate(false);
+      const u = await api.login(loginEmail, loginPassword);
       setUser(u);
       setPage(navForRole(u.role)[0]);
-      setToast(`Welcome, ${u.name}`);
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : 'Authentication failed');
+      setLoginError(err instanceof Error ? err.message : 'Login failed');
     }
   }
 
   async function handleLogout() {
-    await api.logout().catch(() => {});
+    await api.logout();
     setUser(null);
-    setMenu(false);
     setCustomers([]);
     setEmployees([]);
     setTasks([]);
@@ -314,681 +180,488 @@ export default function App() {
     setInvoices([]);
   }
 
-  function go(p: string) {
-    setPage(p);
-    setMenu(false);
-    setQuery('');
-    setFilter('ALL');
-  }
-
   if (!authChecked) {
-    return <div className="flex min-h-screen items-center justify-center bg-base font-mono text-ink">CONNECTING TO AUTOCARE...</div>;
+    return <div className="flex min-h-screen items-center justify-center bg-base font-mono text-cream">CONNECTING TO AUTOCARE...</div>;
   }
-
-  const inputClass = 'h-11 w-full border border-line bg-base px-3 text-sm text-ink focus:border-amber outline-none';
 
   if (!user) {
     return (
-      <main className="relative flex min-h-[100dvh] items-center justify-end p-6 lg:p-24">
-        <Image name="A" className="absolute inset-0 h-full w-full object-cover" />
-        <div className="relative w-full max-w-md border border-line bg-panel p-9">
-          <div className="mb-10 font-display text-3xl font-bold italic">
-            AUTO<span className="text-amber">CARE</span>
+      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-base p-6 font-body text-cream">
+        <div
+          className="pointer-events-none absolute inset-0 opacity-20"
+          style={{
+            backgroundImage: 'radial-gradient(circle at 20% 20%, rgba(255,176,0,0.14), transparent 45%), linear-gradient(to right, #2A2A32 1px, transparent 1px), linear-gradient(to bottom, #2A2A32 1px, transparent 1px)',
+            backgroundSize: '100% 100%, 48px 48px, 48px 48px',
+          }}
+        />
+        <div className="relative z-10 grid w-full max-w-4xl border border-line bg-panel md:grid-cols-2">
+          <span className="absolute -left-px -top-px h-3 w-3 border-l-2 border-t-2 border-amber" />
+          <span className="absolute -bottom-px -right-px h-3 w-3 border-b-2 border-r-2 border-amber" />
+
+          <div className="relative hidden flex-col justify-between overflow-hidden border-r border-line bg-raised p-8 md:flex">
+            <img
+              src="/images/A.jpg"
+              alt="AutoCare Workshop"
+              className="absolute inset-0 h-full w-full object-cover opacity-35 grayscale"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-base via-base/70 to-transparent" />
+            <div className="relative z-10 flex items-center justify-between">
+              <span className="font-mono text-xs uppercase tracking-widest text-secondary">BAY-01 // TERMINAL</span>
+              <Lamp status="SYSTEM ONLINE" />
+            </div>
+            <div className="relative z-10 space-y-3">
+              <div className="font-heading text-4xl font-extrabold italic tracking-wide">
+                AUTO<span className="text-amber">CARE</span>
+              </div>
+              <p className="font-mono text-xs leading-relaxed text-secondary">
+                GARAGE &amp; SERVICE MANAGEMENT SYSTEM. JOB CARDS, DIAGNOSTICS, INVENTORY &amp; BILLING.
+              </p>
+            </div>
           </div>
-          <h1 className="text-[40px]">{create ? 'Create Admin' : 'Login'}</h1>
-          <p className="mb-6 text-muted">{create ? japanese['Create Admin'] : japanese.Login}</p>
-          <p className="mb-6 text-sm text-muted">Workshop control. Precision from the start.</p>
-          <form onSubmit={handleAuth} className="space-y-4">
-            {create && (
-              <>
-                <label className="block">
-                  Full name
-                  <input className={`${inputClass} mt-2`} value={loginName} onChange={(e) => setLoginName(e.target.value)} required />
-                </label>
-                <label className="block">
-                  Phone
-                  <input className={`${inputClass} mt-2`} value={loginPhone} onChange={(e) => setLoginPhone(e.target.value)} required />
-                </label>
-              </>
-            )}
-            <label className="block">
-              Email
-              <input className={`${inputClass} mt-2`} type="email" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} required />
-            </label>
-            <label className="block">
-              Password
-              <input className={`${inputClass} mt-2`} type="password" minLength={6} value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} required />
-            </label>
-            {loginError && <p className="border-l-2 border-error bg-error/10 p-3 text-sm text-ink">{loginError}</p>}
-            <Button primary type="submit">
-              {create ? 'Create admin' : 'Start engine'} →
-            </Button>
-          </form>
-          <button
-            type="button"
-            className="mt-6 min-h-11 text-sm text-amber underline"
-            onClick={() => {
-              setLoginError('');
-              setCreate(!create);
-            }}
-          >
-            {create ? 'Back to login' : 'Create admin'}
-          </button>
+
+          <div className="p-8 md:p-10">
+            <div className="mb-6 flex items-center justify-between border-b border-line pb-4">
+              <div>
+                <div className="font-heading text-2xl font-bold italic tracking-wide md:hidden">
+                  AUTO<span className="text-amber">CARE</span>
+                </div>
+                <p className="font-mono text-xs uppercase tracking-widest text-secondary">OPERATOR AUTHENTICATION</p>
+              </div>
+              <span className="font-mono text-xs text-amber">AUTH-01</span>
+            </div>
+
+            <form onSubmit={handleLogin} className="space-y-5">
+              <label className="block">
+                <span className="mb-2 block font-heading text-sm uppercase tracking-widest text-secondary">Email</span>
+                <input
+                  type="email"
+                  required
+                  placeholder="operator@autocare.local"
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  className="min-h-11 w-full border-b border-secondary bg-raised px-3 text-sm text-cream outline-none transition-colors focus:border-amber"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-2 block font-heading text-sm uppercase tracking-widest text-secondary">Password</span>
+                <input
+                  type="password"
+                  required
+                  placeholder="••••••••"
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  className="min-h-11 w-full border-b border-secondary bg-raised px-3 text-sm text-cream outline-none transition-colors focus:border-amber"
+                />
+              </label>
+              {loginError && <p className="border-l-2 border-error bg-error/10 p-3 text-sm text-cream">{loginError}</p>}
+              <div className="pt-2">
+                <Button type="submit">Sign In to Workshop</Button>
+              </div>
+            </form>
+          </div>
         </div>
-      </main>
+      </div>
     );
   }
 
   const nav = navForRole(user.role);
-  const completed = tasks.filter((t) => t.status === 'COMPLETED').length;
-  const active = tasks.filter((t) => t.status === 'IN_PROGRESS').length;
-  const lowStockCount = parts.filter((p) => p.lowStock).length;
-  const totalRevenue = invoices.filter((i) => i.paymentStatus === 'PAID').reduce((a, i) => a + i.totalAmount, 0);
-  const date = time.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase();
-  const image = ['Dashboard', 'Customer Detail'].includes(page) ? 'A' : ['Inventory', 'Invoices'].includes(page) ? 'C' : page === 'Receipt' ? 'D' : 'B';
-  const initials = user.name
-    .split(' ')
-    .map((n) => n[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-
-  const heading = (
-    <div>
-      <h1 className="font-display text-[40px] font-semibold leading-none tracking-[.05em]">{page}</h1>
-      {japanese[page] && (
-        <p className="mt-2 text-sm text-muted" style={{ fontFamily: 'Noto Sans JP' }}>
-          {japanese[page]}
-        </p>
-      )}
-    </div>
+  const pendingPartRequests = tasks.flatMap((t) =>
+    t.usedParts
+      .filter((p) => p.approvalStatus === 'PENDING' && p.usedPartId != null)
+      .map((p) => ({ task: t, part: p }))
   );
 
   return (
-    <div className="min-h-screen pb-9">
-      <header className="border-b border-line bg-panel">
-        <div className="flex min-h-16 items-center px-5 lg:px-9 gap-7">
-          <button onClick={() => go(nav[0])} className="flex shrink-0 items-center gap-2.5 text-amber" aria-label="AutoCare dashboard">
-            <span className="flex h-8 w-8 items-center justify-center border-2 border-amber -skew-x-12">
-              <Icon size={23} />
-            </span>
-            <span className="font-display text-[29px] font-bold italic tracking-wide text-ink">
-              AUTO<span className="text-amber">CARE</span>
-            </span>
-          </button>
-          <nav aria-label="Main navigation" className="hidden self-stretch lg:flex flex-1">
-            {nav.map((n, i) => (
+    <div className="min-h-screen bg-base font-body text-cream">
+      <header className="border-b border-line bg-base">
+        <div className="flex min-h-16 flex-wrap items-center px-6 lg:px-8">
+          <span className="mr-8 font-heading text-2xl font-bold italic tracking-wide">
+            AUTO<span className="text-amber">CARE</span>
+          </span>
+          <nav className="flex flex-1 overflow-x-auto">
+            {nav.map((n) => (
               <button
                 key={n}
-                onClick={() => go(n)}
-                className={`relative flex items-center gap-2 px-4 font-display text-base font-medium uppercase tracking-wider ${
-                  page === n ? 'bg-amber/5 text-amber' : 'text-muted hover:bg-raised hover:text-ink'
+                onClick={() => setPage(n)}
+                className={`min-h-16 shrink-0 border-x border-transparent px-4 font-heading text-sm font-semibold uppercase tracking-wider ${
+                  page === n ? 'border-x-line bg-raised text-amber' : 'text-secondary hover:text-cream'
                 }`}
               >
-                <Icon kind={i} size={16} />
                 {n}
-                {page === n && <span className="absolute inset-x-3 bottom-0 h-0.5 bg-amber shadow-[0_0_10px_#ffb000]" />}
+                {n === 'Part Approvals' && pendingPartRequests.length > 0 && (
+                  <span className="ml-2 bg-orange px-1.5 py-0.5 font-mono text-xs text-base">{pendingPartRequests.length}</span>
+                )}
               </button>
             ))}
           </nav>
-          <div className="relative ml-auto shrink-0">
-            <button onClick={() => setMenu(!menu)} aria-expanded={menu} className="flex items-center gap-3 py-2">
-              <span className="border border-line bg-raised px-2.5 py-2 font-mono text-sm">{initials}</span>
-              <span className="hidden text-left sm:block">
-                <span className="block text-sm">{user.name}</span>
-                <span className="flex items-center gap-1.5 font-display text-xs tracking-widest text-muted">
-                  <Lamp />
-                  {user.role}
-                </span>
-              </span>
-              <span className="text-muted">⌄</span>
-            </button>
-            {menu && (
-              <div className="absolute right-0 top-full z-30 w-48 border border-line bg-raised p-1">
-                <button className="block min-h-11 w-full px-4 text-left hover:bg-panel" onClick={handleLogout}>
-                  Sign out
-                </button>
-              </div>
-            )}
+          <div className="ml-auto flex items-center gap-4">
+            <div className="text-right">
+              <div className="font-heading text-sm uppercase">{user.name}</div>
+              <div className="font-mono text-xs text-amber">{user.role}</div>
+            </div>
+            <Button secondary onClick={handleLogout}>
+              Logout
+            </Button>
           </div>
         </div>
-        <nav className="flex overflow-x-auto border-t border-line lg:hidden">
-          {nav.map((n, i) => (
-            <button
-              key={n}
-              onClick={() => go(n)}
-              className={`flex min-h-12 shrink-0 items-center gap-2 border-b-2 px-4 font-display uppercase tracking-wider ${
-                page === n ? 'border-amber text-amber' : 'border-transparent text-muted'
-              }`}
-            >
-              <Icon kind={i} size={16} />
-              {n}
-            </button>
-          ))}
-        </nav>
       </header>
 
-      <main className="mx-auto max-w-[1600px] px-5 py-7 lg:px-9">
+      <main className="px-6 py-6 lg:px-8">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-start gap-4">
-            <span className="mt-1 h-11 w-1 bg-amber" />
-            {heading}
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden border border-line px-3 py-2 font-mono text-xs text-muted sm:block">{date}</span>
-            {user.role === 'MANAGER' && !['Receipt', 'Customer Detail'].includes(page) && (
-              <Button
-                primary
-                onClick={() =>
-                  setModal(
-                    page === 'Customers'
-                      ? 'Add customer'
-                      : page === 'Employees'
-                        ? 'Add employee'
-                        : page === 'Inventory'
-                          ? 'Add part'
-                          : page === 'Invoices'
-                            ? 'Create invoice'
-                            : 'New work order'
-                  )
-                }
-              >
-                ＋ {page === 'Customers' ? 'Add customer' : page === 'Employees' ? 'Add employee' : page === 'Inventory' ? 'Add part' : page === 'Invoices' ? 'Create invoice' : 'New work order'}
-              </Button>
-            )}
-          </div>
+          <h1 className="font-heading text-3xl font-bold uppercase tracking-wide">{page}</h1>
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search..."
+            className="min-h-10 border border-line bg-panel px-3 text-sm outline-none focus:border-amber"
+          />
         </div>
 
-        {page === 'Dashboard' ? (
-          <>
-            <div className="mb-5 grid gap-5 lg:grid-cols-[1fr_340px]">
-              <section className="relative min-h-[235px] overflow-hidden border border-line bg-panel">
-                <Image name="A" className="absolute inset-0 h-full w-full object-cover object-[center_59%]" />
-                <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/20 to-transparent" />
-                <div className="relative p-6">
-                  <p className="mb-2 flex items-center gap-2 font-mono text-xs tracking-widest text-amber">
-                    <Lamp color="bg-amber" /> WORKSHOP CONTROL / 01
-                  </p>
-                  <h2 className="text-[34px] font-semibold leading-tight">
-                    Precision in every job.
-                    <br />
-                    Control in every detail.
-                  </h2>
-                  <p className="mt-3 text-sm text-[#d1cec5]">Welcome back, {user.name}. Your workshop is ready.</p>
-                  <div className="mt-6 flex items-center gap-2 font-mono text-xs text-ink">
-                    <Lamp /> ALL SYSTEMS OPERATIONAL <span className="ml-3 text-muted">LOCAL BACKEND</span>
-                  </div>
-                </div>
-                <span className="absolute bottom-4 right-5 font-display text-sm tracking-[.2em] text-[#d1cec5]">BUILT TO KEEP YOU MOVING.</span>
-              </section>
-              <Panel className="p-4">
-                <div className="flex justify-between">
-                  <h2 className="text-lg font-semibold">Workshop load</h2>
-                  <Icon size={17} />
-                </div>
-                <Gauge value={Math.min(100, Math.round((active / 4) * 100) + 25)} />
-                <div className="mt-3 flex justify-between border-t border-line pt-3 font-mono text-xs">
-                  <span className="text-muted">ACTIVE TASKS</span>
-                  <span className="text-amber">
-                    {String(active).padStart(2, '0')} <span className="text-muted">/ {String(tasks.length).padStart(2, '0')}</span>
-                  </span>
-                </div>
-              </Panel>
-            </div>
+        {page === 'Dashboard' && (
+          <div className="grid gap-5 md:grid-cols-3">
+            <Panel title="Tasks" code={`${tasks.length} TOTAL`}>
+              <div className="p-5 font-mono text-3xl text-amber">{tasks.filter((t) => t.status !== 'COMPLETED').length} ACTIVE</div>
+            </Panel>
+            <Panel title="Low Stock Parts" code="INVENTORY">
+              <div className="p-5 font-mono text-3xl text-orange">{parts.filter((p) => p.lowStock).length} ALERTS</div>
+            </Panel>
+            <Panel title="Pending Part Approvals" code="APPROVALS">
+              <div className="p-5 font-mono text-3xl text-teal">{pendingPartRequests.length} PENDING</div>
+            </Panel>
+          </div>
+        )}
 
-            <div className="mb-6 grid grid-cols-2 gap-4 xl:grid-cols-4">
-              {[
-                ['Active work orders', String(tasks.filter((t) => t.status !== 'COMPLETED').length).padStart(2, '0'), 'In workshop queue', 3, 'text-amber'],
-                ['Completed tasks', String(completed).padStart(2, '0'), 'Total completed', 0, 'text-ok'],
-                ['Paid revenue', `$${totalRevenue.toFixed(2)}`, 'Settled invoices', 5, 'text-amber'],
-                ['Parts low on stock', String(lowStockCount).padStart(2, '0'), lowStockCount > 0 ? 'Requires attention' : 'Stock healthy', 4, 'text-[#ff9a50]'],
-              ].map(([title, value, sub, icon, color]) => (
-                <Panel key={String(title)} className="overflow-hidden p-5">
-                  <div className="mb-3 flex items-center justify-between text-muted">
-                    <h2 className="text-base font-medium">{title}</h2>
-                    <Icon kind={Number(icon)} size={19} />
-                  </div>
-                  <div className="flex items-end justify-between gap-2">
-                    <span className={`font-mono text-[35px] font-medium leading-none ${color}`}>{value}</span>
-                  </div>
-                  <p className={`mt-4 text-xs font-mono ${Number(icon) === 4 && lowStockCount > 0 ? 'text-[#ff9a50]' : 'text-muted'}`}>{sub}</p>
-                </Panel>
-              ))}
-            </div>
-
-            <Panel>
-              <div className="flex items-center justify-between border-b border-line px-5 py-4">
-                <h2 className="flex items-center gap-2 text-xl font-semibold">
-                  <Icon kind={3} /> Work orders <span className="ml-1 font-mono text-xs text-muted">/ {String(tasks.length).padStart(2, '0')}</span>
-                </h2>
-                <button className="min-h-11 font-display text-sm tracking-widest text-amber" onClick={() => go('Task Board')}>
-                  VIEW BOARD ↗
-                </button>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left">
-                  <thead className="bg-raised font-display text-sm uppercase tracking-wider text-muted">
-                    <tr>
-                      <th className="px-5 py-3">Task</th>
-                      <th className="px-5 py-3">Mechanic</th>
-                      <th className="px-5 py-3">Status</th>
-                      <th className="px-5 py-3">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tasks.slice(0, 6).map((t) => (
-                      <tr key={t.taskId} className="border-t border-line">
-                        <td className="px-5 py-3">{t.description}</td>
-                        <td className="px-5 py-3 text-muted">{t.assignedMechanicName}</td>
-                        <td className="px-5 py-3">
-                          <Badge status={t.status} />
-                        </td>
-                        <td className="px-5 py-3 font-mono">${t.totalTaskCost.toFixed(2)}</td>
+        {page === 'Customers' && user.role === 'MANAGER' && (
+          <Panel title="Customer Register" code={`${customers.length} RECORDS`}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="h-11 bg-raised font-heading uppercase text-secondary">
+                  <tr>
+                    <th className="px-5">Name</th>
+                    <th className="px-5">Phone</th>
+                    <th className="px-5">Email</th>
+                    <th className="px-5">Points</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {customers
+                    .filter((c) => `${c.name} ${c.email}`.toLowerCase().includes(search.toLowerCase()))
+                    .map((c) => (
+                      <tr key={c.id} className="h-14 border-t border-line">
+                        <td className="px-5">{c.name}</td>
+                        <td className="px-5 font-mono text-xs">{c.phone}</td>
+                        <td className="px-5 text-secondary">{c.email}</td>
+                        <td className="px-5 font-mono text-amber">{c.loyaltyPoints}</td>
                       </tr>
                     ))}
-                  </tbody>
-                </table>
-              </div>
-            </Panel>
-          </>
-        ) : (
-          <>
-            <div className="relative mb-6 h-36 overflow-hidden border border-line">
-              <Image name={image} className="h-full w-full object-cover object-center" />
-              <div className="absolute inset-0 bg-gradient-to-r from-black/80 to-transparent" />
-              <div className="absolute bottom-5 left-6">
-                <p className="font-mono text-xs tracking-widest text-amber">AUTOCARE / WORKSHOP CONTROL</p>
-                <p className="mt-2 font-display text-2xl uppercase tracking-wider">Precision from start to finish.</p>
-              </div>
+                </tbody>
+              </table>
             </div>
+          </Panel>
+        )}
 
-            {['Customers', 'Employees', 'Inventory', 'Invoices'].includes(page) && (
-              <div className="mb-5 flex flex-wrap gap-3">
-                <input
-                  aria-label={`Search ${page}`}
-                  placeholder={`Search ${page.toLowerCase()}…`}
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  className={`${inputClass} max-w-md`}
-                />
-              </div>
-            )}
-
-            {page === 'Customers' && (
-              <Panel>
-                <div className="grid gap-px bg-line md:grid-cols-2 xl:grid-cols-3">
-                  {customers
-                    .filter((c) => c.name.toLowerCase().includes(query.toLowerCase()) || c.email.toLowerCase().includes(query.toLowerCase()))
-                    .map((c) => (
-                      <button
-                        key={c.id}
-                        onClick={() => {
-                          setSelectedCustomer(c);
-                          go('Customer Detail');
-                        }}
-                        className="bg-panel p-6 text-left hover:bg-raised"
-                      >
-                        <div className="mb-5 flex items-center justify-between">
-                          <span className="border border-line bg-raised p-3 font-mono text-amber">
-                            {c.name
-                              .split(' ')
-                              .map((n) => n[0])
-                              .join('')
-                              .slice(0, 2)}
-                          </span>
-                          <Badge status="ACTIVE" />
-                        </div>
-                        <h2 className="text-2xl">{c.name}</h2>
-                        <p className="mt-2 text-sm text-muted">{c.email}</p>
-                        <div className="mt-5 flex justify-between border-t border-line pt-4 font-mono text-sm">
-                          <span>{c.phone}</span>
-                          <span className="text-amber">{c.loyaltyPoints} PTS ↗</span>
-                        </div>
-                      </button>
-                    ))}
+        {page === 'Employees' && user.role === 'MANAGER' && (
+          <div className="grid gap-5 md:grid-cols-3">
+            {employees.map((e) => (
+              <Panel key={e.id}>
+                <div className="p-5">
+                  <div className="mb-3 flex justify-between">
+                    <span className="font-mono text-xs text-secondary">{e.email}</span>
+                    <Lamp status={e.type} />
+                  </div>
+                  <h3 className="font-heading text-xl uppercase">{e.name}</h3>
+                  <div className="mt-3 font-mono text-sm text-amber">Salary: {money(e.monthlySalary)}</div>
                 </div>
               </Panel>
-            )}
+            ))}
+          </div>
+        )}
 
-            {page === 'Customer Detail' && selectedCustomer && (
-              <Panel className="p-6">
-                <h2 className="text-3xl">{selectedCustomer.name}</h2>
-                <p className="mt-2 font-mono text-sm text-muted">{selectedCustomer.email}</p>
-                <p className="mt-1 font-mono text-sm text-amber">{selectedCustomer.phone}</p>
-                <p className="mt-4 font-mono text-sm">Loyalty Points: {selectedCustomer.loyaltyPoints}</p>
-                <div className="mt-6">
-                  <Button onClick={() => go('Customers')}>← Customers</Button>
-                </div>
-              </Panel>
-            )}
-
-            {page === 'Employees' && (
-              <div className="grid gap-5 md:grid-cols-3">
-                {employees
-                  .filter((e) => e.name.toLowerCase().includes(query.toLowerCase()))
-                  .map((e) => (
-                    <Panel key={e.id} className="p-6">
-                      <div className="mb-5 flex items-center justify-between">
-                        <span className="border border-line p-4 font-mono text-2xl text-amber">
-                          {e.name
-                            .split(' ')
-                            .map((v) => v[0])
-                            .join('')
-                            .slice(0, 2)}
-                        </span>
-                        <Badge status="ACTIVE" />
-                      </div>
-                      <h2 className="text-3xl">{e.name}</h2>
-                      <p className="mt-2 text-muted">{e.type}</p>
-                      <p className="mt-6 border-t border-line pt-4 font-mono text-sm">Monthly: ${e.monthlySalary.toFixed(2)}</p>
-                    </Panel>
-                  ))}
-              </div>
-            )}
-
-            {page === 'Task Board' && (
-              <div className="grid gap-5 lg:grid-cols-3">
-                {(['PENDING', 'IN_PROGRESS', 'COMPLETED'] as const).map((s) => (
-                  <Panel key={s} className="p-4">
-                    <div className="mb-5 flex justify-between">
-                      <h2 className="text-xl">{s.replace('_', ' ')}</h2>
-                      <span className="font-mono text-amber">{tasks.filter((t) => t.status === s).length.toString().padStart(2, '0')}</span>
-                    </div>
-                    {tasks
-                      .filter((t) => t.status === s)
-                      .map((t) => (
-                        <div className="mb-3 border border-line bg-raised p-4" key={t.taskId}>
-                          <div className="flex justify-between font-mono text-xs text-amber">
-                            <span>{t.taskId.slice(0, 8)}</span>
-                            <span>${t.totalTaskCost.toFixed(2)}</span>
-                          </div>
-                          <h3 className="mt-3 text-lg">{t.description}</h3>
-                          <p className="mt-2 text-sm text-muted">{t.assignedMechanicName}</p>
-                          <div className="mt-4 flex gap-2 border-t border-line pt-3">
-                            {t.status === 'PENDING' && (
-                              <Button
-                                onClick={async () => {
-                                  await api.startTask(t.taskId);
-                                  refreshAll(user);
-                                }}
-                              >
-                                Start
-                              </Button>
-                            )}
-                            {t.status === 'IN_PROGRESS' && (
-                              <Button
-                                primary
-                                onClick={async () => {
-                                  await api.completeTask(t.taskId);
-                                  refreshAll(user);
-                                }}
-                              >
-                                Complete
-                              </Button>
-                            )}
-                          </div>
-                        </div>
+        {page === 'Task Board' && (
+          <div className="space-y-6">
+            {user.role === 'MANAGER' && (
+              <Panel title="Assign Task (Administrator Only)">
+                <form
+                  className="grid gap-4 p-5 md:grid-cols-4"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    try {
+                      await api.createTask(newTaskInvoiceId, {
+                        description: newTaskDesc,
+                        assignedMechanicId: newTaskMechanicId,
+                      });
+                      setNewTaskDesc('');
+                      setToast('Task assigned');
+                      loadData(user);
+                    } catch (err) {
+                      setToast(err instanceof Error ? err.message : 'Failed to assign task');
+                    }
+                  }}
+                >
+                  <select
+                    required
+                    value={newTaskInvoiceId}
+                    onChange={(e) => setNewTaskInvoiceId(e.target.value)}
+                    className="min-h-10 border border-line bg-raised px-3 text-sm"
+                  >
+                    <option value="">Select Open Invoice...</option>
+                    {invoices
+                      .filter((i) => i.paymentStatus === 'OPEN')
+                      .map((i) => (
+                        <option key={i.invoiceId} value={i.invoiceId}>
+                          {i.licensePlate} ({i.invoiceId.slice(0, 8)})
+                        </option>
                       ))}
+                  </select>
+                  <select
+                    required
+                    value={newTaskMechanicId}
+                    onChange={(e) => setNewTaskMechanicId(e.target.value)}
+                    className="min-h-10 border border-line bg-raised px-3 text-sm"
+                  >
+                    <option value="">Select Mechanic...</option>
+                    {employees
+                      .filter((e) => e.type === 'MECHANIC')
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                  </select>
+                  <input
+                    required
+                    placeholder="Task description..."
+                    value={newTaskDesc}
+                    onChange={(e) => setNewTaskDesc(e.target.value)}
+                    className="min-h-10 border border-line bg-raised px-3 text-sm"
+                  />
+                  <Button type="submit">Assign Task</Button>
+                </form>
+              </Panel>
+            )}
+
+            <div className="grid gap-5 md:grid-cols-2">
+              {tasks
+                .filter((t) => t.description.toLowerCase().includes(search.toLowerCase()))
+                .map((t) => (
+                  <Panel key={t.taskId}>
+                    <div className="p-5">
+                      <div className="mb-3 flex items-center justify-between">
+                        <Lamp status={t.status} />
+                        <span className="font-mono text-xs text-amber">{money(t.totalTaskCost)}</span>
+                      </div>
+                      <h3 className="font-heading text-xl uppercase">{t.description}</h3>
+                      <p className="mt-1 text-sm text-secondary">Mechanic: {t.assignedMechanicName}</p>
+                      <div className="mt-4 space-y-2 border-t border-line pt-3">
+                        <div className="font-mono text-xs text-secondary">PARTS ({t.usedParts.length})</div>
+                        {t.usedParts.map((p, idx) => (
+                          <div key={idx} className="flex items-center justify-between text-xs">
+                            <span>
+                              {p.partCode} × {p.quantity}
+                            </span>
+                            <Lamp status={p.approvalStatus} />
+                          </div>
+                        ))}
+                      </div>
+                      {t.status !== 'COMPLETED' && (
+                        <div className="mt-4 flex flex-wrap gap-2">
+                          {t.status === 'PENDING' && (
+                            <Button
+                              secondary
+                              onClick={async () => {
+                                await api.startTask(t.taskId);
+                                loadData(user);
+                              }}
+                            >
+                              Start
+                            </Button>
+                          )}
+                          {t.status === 'IN_PROGRESS' && (
+                            <Button
+                              secondary
+                              onClick={async () => {
+                                await api.completeTask(t.taskId);
+                                loadData(user);
+                              }}
+                            >
+                              Complete
+                            </Button>
+                          )}
+                          <Button
+                            secondary
+                            onClick={() => {
+                              setPartTaskId(t.taskId);
+                              setPartCodeInput(parts[0]?.partCode || '');
+                            }}
+                          >
+                            Request Part
+                          </Button>
+                        </div>
+                      )}
+                      {partTaskId === t.taskId && (
+                        <form
+                          className="mt-3 flex gap-2"
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            try {
+                              await api.addTaskPart(t.taskId, partCodeInput, Number(partQtyInput));
+                              setPartTaskId('');
+                              setToast('Part requested — awaiting Inventory Manager approval');
+                              loadData(user);
+                            } catch (err) {
+                              setToast(err instanceof Error ? err.message : 'Failed to request part');
+                            }
+                          }}
+                        >
+                          <select
+                            value={partCodeInput}
+                            onChange={(e) => setPartCodeInput(e.target.value)}
+                            className="min-h-9 flex-1 border border-line bg-raised px-2 text-xs"
+                          >
+                            {parts.map((p) => (
+                              <option key={p.partCode} value={p.partCode}>
+                                {p.partCode} ({p.stockQuantity} avail)
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            min={1}
+                            value={partQtyInput}
+                            onChange={(e) => setPartQtyInput(e.target.value)}
+                            className="min-h-9 w-16 border border-line bg-raised px-2 text-xs"
+                          />
+                          <Button type="submit">Request</Button>
+                        </form>
+                      )}
+                    </div>
                   </Panel>
+                ))}
+            </div>
+          </div>
+        )}
+
+        {page === 'Inventory' && (
+          <Panel title="Parts Inventory" code={`${parts.length} ITEMS`}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="h-11 bg-raised font-heading uppercase text-secondary">
+                  <tr>
+                    <th className="px-5">Code</th>
+                    <th className="px-5">Name</th>
+                    <th className="px-5">Price</th>
+                    <th className="px-5">Stock</th>
+                    <th className="px-5">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {parts
+                    .filter((p) => `${p.partCode} ${p.partName}`.toLowerCase().includes(search.toLowerCase()))
+                    .map((p) => (
+                      <tr key={p.partCode} className="h-14 border-t border-line">
+                        <td className="px-5 font-mono text-xs text-amber">{p.partCode}</td>
+                        <td className="px-5">{p.partName}</td>
+                        <td className="px-5 font-mono">{money(p.unitPrice)}</td>
+                        <td className="px-5 font-mono">{p.stockQuantity}</td>
+                        <td className="px-5">
+                          <Lamp status={p.lowStock ? 'LOW STOCK' : 'IN STOCK'} />
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
+        )}
+
+        {page === 'Part Approvals' && (
+          <Panel title="Pending Part Requests" code={`${pendingPartRequests.length} PENDING`}>
+            {pendingPartRequests.length === 0 ? (
+              <div className="p-6 font-mono text-sm text-secondary">No pending part requests.</div>
+            ) : (
+              <div className="divide-y divide-line">
+                {pendingPartRequests.map(({ task, part }) => (
+                  <div key={`${task.taskId}-${part.usedPartId}`} className="flex flex-wrap items-center justify-between gap-4 p-5">
+                    <div>
+                      <div className="font-heading text-lg uppercase">{task.description}</div>
+                      <div className="mt-1 font-mono text-xs text-secondary">
+                        Part: <span className="text-amber">{part.partCode}</span> ({part.partName}) × {part.quantity} · Mechanic: {task.assignedMechanicName}
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button
+                        onClick={async () => {
+                          try {
+                            await api.approveTaskPart(task.taskId, part.usedPartId!);
+                            setToast('Part request approved and stock deducted');
+                            loadData(user);
+                          } catch (err) {
+                            setToast(err instanceof Error ? err.message : 'Approval failed');
+                          }
+                        }}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        secondary
+                        onClick={async () => {
+                          try {
+                            await api.rejectTaskPart(task.taskId, part.usedPartId!);
+                            setToast('Part request rejected');
+                            loadData(user);
+                          } catch (err) {
+                            setToast(err instanceof Error ? err.message : 'Rejection failed');
+                          }
+                        }}
+                      >
+                        Reject
+                      </Button>
+                    </div>
+                  </div>
                 ))}
               </div>
             )}
-
-            {page === 'Inventory' && (
-              <Panel>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead className="bg-raised font-display text-sm uppercase tracking-wider text-muted">
-                      <tr>
-                        {['Part / code', 'Stock', 'Unit price', 'Status', ''].map((n, i) => (
-                          <th key={i} className="px-5 py-4 font-medium">
-                            {n}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {parts
-                        .filter((p) => `${p.partName} ${p.partCode}`.toLowerCase().includes(query.toLowerCase()))
-                        .map((p) => (
-                          <tr key={p.partCode} className="border-t border-line">
-                            <td className="px-5 py-4">
-                              {p.partName}
-                              <p className="mt-1 font-mono text-xs text-muted">{p.partCode}</p>
-                            </td>
-                            <td className="px-5 font-mono">{p.stockQuantity}</td>
-                            <td className="px-5 font-mono">${p.unitPrice.toFixed(2)}</td>
-                            <td className="px-5">
-                              <Badge status={p.lowStock ? 'LOW STOCK' : 'IN STOCK'} />
-                            </td>
-                            <td className="px-5">
-                              <Button
-                                onClick={() => {
-                                  setRestockTarget(p);
-                                  setFQty('10');
-                                  setModal('Reorder');
-                                }}
-                              >
-                                Reorder
-                              </Button>
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              </Panel>
-            )}
-
-            {page === 'Invoices' && (
-              <Panel>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead className="bg-raised text-muted">
-                      <tr>
-                        {['Invoice', 'Customer', 'Vehicle', 'Amount', 'Status', ''].map((v, i) => (
-                          <th key={i} className="px-5 py-4 font-display text-sm font-medium uppercase tracking-wider">
-                            {v}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {invoices
-                        .filter((inv) => `${inv.customerName} ${inv.licensePlate}`.toLowerCase().includes(query.toLowerCase()))
-                        .map((inv) => (
-                          <tr className="border-t border-line" key={inv.invoiceId}>
-                            <td className="p-5 font-mono text-sm text-amber">{inv.invoiceId.slice(0, 8)}</td>
-                            <td className="p-5">{inv.customerName}</td>
-                            <td className="p-5 font-mono text-sm text-muted">{inv.licensePlate}</td>
-                            <td className="p-5 font-mono">${inv.totalAmount.toFixed(2)}</td>
-                            <td className="p-5">
-                              <Badge status={inv.paymentStatus} />
-                            </td>
-                            <td className="p-5 flex gap-2">
-                              {inv.paymentStatus === 'ISSUED' && (
-                                <Button
-                                  primary
-                                  onClick={async () => {
-                                    await api.payInvoice(inv.invoiceId);
-                                    refreshAll(user);
-                                  }}
-                                >
-                                  Pay
-                                </Button>
-                              )}
-                              <Button
-                                onClick={() => {
-                                  setSelectedInvoice(inv);
-                                  go('Receipt');
-                                }}
-                              >
-                                View ↗
-                              </Button>
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              </Panel>
-            )}
-
-            {page === 'Receipt' && selectedInvoice && (
-              <Panel className="mx-auto max-w-2xl p-8">
-                <div className="flex justify-between">
-                  <h2 className="text-3xl italic text-amber">AutoCare</h2>
-                  <Badge status={selectedInvoice.paymentStatus} />
-                </div>
-                <p className="mt-4 font-mono text-sm text-muted">
-                  {date} / {selectedInvoice.invoiceId}
-                </p>
-                <div className="my-8 border-y border-line py-5">
-                  <p className="text-muted">Billed to</p>
-                  <h3 className="mt-2 text-2xl">{selectedInvoice.customerName}</h3>
-                  <p className="mt-2 font-mono">{selectedInvoice.licensePlate}</p>
-                </div>
-                <div className="my-8 flex justify-between border-t border-line pt-6 text-amber">
-                  <h3 className="text-2xl">Total</h3>
-                  <span className="font-mono text-3xl">${selectedInvoice.totalAmount.toFixed(2)}</span>
-                </div>
-                <div className="flex gap-3">
-                  <Button onClick={() => window.print()}>Print receipt</Button>
-                  <Button onClick={() => go('Invoices')}>← Invoices</Button>
-                </div>
-              </Panel>
-            )}
-          </>
+          </Panel>
         )}
 
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-line pt-4 text-muted">
-          <span className="font-display text-xs uppercase tracking-[.2em]">Precision service. Timeless performance.</span>
-          <span className="font-mono text-xs">AC / CONTROL SYSTEM V.2.0</span>
-        </div>
+        {page === 'Invoices' && user.role === 'MANAGER' && (
+          <Panel title="Service Invoices" code={`${invoices.length} RECORDS`}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="h-11 bg-raised font-heading uppercase text-secondary">
+                  <tr>
+                    <th className="px-5">Invoice</th>
+                    <th className="px-5">Customer</th>
+                    <th className="px-5">Plate</th>
+                    <th className="px-5">Status</th>
+                    <th className="px-5">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {invoices.map((i) => (
+                    <tr key={i.invoiceId} className="h-14 border-t border-line">
+                      <td className="px-5 font-mono text-xs text-amber">{i.invoiceId.slice(0, 8)}</td>
+                      <td className="px-5">{i.customerName}</td>
+                      <td className="px-5 font-mono text-xs">{i.licensePlate}</td>
+                      <td className="px-5">
+                        <Lamp status={i.paymentStatus} />
+                      </td>
+                      <td className="px-5 font-mono">{money(i.totalAmount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
+        )}
       </main>
 
-      {modal && (
-        <Modal title={modal} close={() => setModal('')}>
-          <form
-            className="space-y-4"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                if (modal === 'Add customer') {
-                  await api.createCustomer({ name: fName, phone: fPhone, email: fEmail });
-                } else if (modal === 'Add employee') {
-                  await api.createEmployee({
-                    type: fRole,
-                    name: fName,
-                    phone: fPhone,
-                    email: fEmail,
-                    baseSalary: Number(fSalary),
-                    password: fPass,
-                    specialization: fRole === 'MECHANIC' ? fSpec : undefined,
-                  });
-                } else if (modal === 'Add part') {
-                  await api.createInventoryItem({
-                    partCode: fPartCode,
-                    partName: fPartName,
-                    unitPrice: Number(fPrice),
-                    stockQuantity: Number(fQty),
-                    reorderThreshold: Number(fThresh),
-                  });
-                } else if (modal === 'Reorder' && restockTarget) {
-                  await api.restockInventoryItem(restockTarget.partCode, Number(fQty));
-                } else if (modal === 'Create invoice') {
-                  await api.createInvoice({ customerId: fCustId, licensePlate: fPlate, taxRate: 8 });
-                } else if (modal === 'New work order') {
-                  await api.createTask(fInvId, { description: fDesc, assignedMechanicId: fMechId });
-                }
-                setModal('');
-                setToast(`${modal} saved`);
-                refreshAll(user);
-              } catch (err) {
-                setToast(err instanceof Error ? err.message : 'Action failed');
-              }
-            }}
-          >
-            {(modal === 'Add customer' || modal === 'Add employee') && (
-              <>
-                <input className={inputClass} placeholder="Full name" value={fName} onChange={(e) => setFName(e.target.value)} required />
-                <input className={inputClass} placeholder="Phone" value={fPhone} onChange={(e) => setFPhone(e.target.value)} required />
-                <input className={inputClass} type="email" placeholder="Email" value={fEmail} onChange={(e) => setFEmail(e.target.value)} required />
-              </>
-            )}
-            {modal === 'Add employee' && (
-              <>
-                <select className={inputClass} value={fRole} onChange={(e) => setFRole(e.target.value as Role)}>
-                  <option value="MECHANIC">MECHANIC</option>
-                  <option value="INVENTORY_MANAGER">INVENTORY_MANAGER</option>
-                  <option value="MANAGER">MANAGER</option>
-                </select>
-                <input className={inputClass} type="number" placeholder="Base salary" value={fSalary} onChange={(e) => setFSalary(e.target.value)} required />
-                <input className={inputClass} type="password" placeholder="Password" value={fPass} onChange={(e) => setFPass(e.target.value)} required />
-              </>
-            )}
-            {modal === 'Add part' && (
-              <>
-                <input className={inputClass} placeholder="Part code" value={fPartCode} onChange={(e) => setFPartCode(e.target.value)} required />
-                <input className={inputClass} placeholder="Part name" value={fPartName} onChange={(e) => setFPartName(e.target.value)} required />
-                <input className={inputClass} type="number" placeholder="Unit price" value={fPrice} onChange={(e) => setFPrice(e.target.value)} required />
-                <input className={inputClass} type="number" placeholder="Initial stock" value={fQty} onChange={(e) => setFQty(e.target.value)} required />
-                <input className={inputClass} type="number" placeholder="Reorder threshold" value={fThresh} onChange={(e) => setFThresh(e.target.value)} required />
-              </>
-            )}
-            {modal === 'Reorder' && (
-              <input className={inputClass} type="number" placeholder="Quantity to add" value={fQty} onChange={(e) => setFQty(e.target.value)} required />
-            )}
-            {modal === 'Create invoice' && (
-              <>
-                <select className={inputClass} value={fCustId} onChange={(e) => setFCustId(e.target.value)} required>
-                  <option value="">Select customer</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-                <input className={inputClass} placeholder="License plate" value={fPlate} onChange={(e) => setFPlate(e.target.value)} required />
-              </>
-            )}
-            {modal === 'New work order' && (
-              <>
-                <select className={inputClass} value={fInvId} onChange={(e) => setFInvId(e.target.value)} required>
-                  <option value="">Select open invoice</option>
-                  {invoices
-                    .filter((i) => i.paymentStatus === 'ISSUED')
-                    .map((i) => (
-                      <option key={i.invoiceId} value={i.invoiceId}>
-                        {i.licensePlate} · {i.customerName}
-                      </option>
-                    ))}
-                </select>
-                <select className={inputClass} value={fMechId} onChange={(e) => setFMechId(e.target.value)} required>
-                  <option value="">Select mechanic</option>
-                  {employees
-                    .filter((e) => e.type === 'MECHANIC')
-                    .map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                </select>
-                <input className={inputClass} placeholder="Task description" value={fDesc} onChange={(e) => setFDesc(e.target.value)} required />
-              </>
-            )}
-            <Button primary type="submit">
-              Save
-            </Button>
-          </form>
-        </Modal>
-      )}
-
       {toast && (
-        <div role="status" className="fixed bottom-5 right-5 z-50 border border-amber bg-panel px-5 py-3 font-mono text-xs text-ink shadow-lg">
+        <div role="status" className="fixed bottom-6 right-6 z-50 border border-line border-l-4 border-l-amber bg-raised px-6 py-4 text-sm text-cream">
           {toast}
         </div>
       )}
     </div>
   );
+
 }
