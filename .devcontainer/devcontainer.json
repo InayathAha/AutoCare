@@ -1,0 +1,45 @@
+{
+  "name": "AutoCare (Java 21 + Node 22 + MySQL 8.4)",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "features": {
+    "ghcr.io/devcontainers/features/java:1": {
+      "version": "21",
+      "installMaven": "true"
+    },
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    }
+  },
+  "forwardPorts": [8080, 5173, 3306],
+  "portsAttributes": {
+    "8080": {
+      "label": "AutoCare Backend (Spring Boot)",
+      "onAutoForward": "notify"
+    },
+    "5173": {
+      "label": "AutoCare Frontend (Vite)",
+      "onAutoForward": "openBrowser"
+    },
+    "3306": {
+      "label": "MySQL 8.4",
+      "onAutoForward": "silent"
+    }
+  },
+  "remoteEnv": {
+    "MYSQL_URL": "jdbc:mysql://db:3306/autocare?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC",
+    "MYSQL_USERNAME": "autocare",
+    "MYSQL_PASSWORD": "autocare"
+  },
+  "postCreateCommand": "cd Frontend && npm install",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "vscjava.vscode-java-pack",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode"
+      ]
+    }
+  }
+}
